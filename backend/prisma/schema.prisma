@@ -1,0 +1,74 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Global system user (can belong to multiple organizations)
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String   // Will be hashed later
+  firstName String
+  lastName  String
+  avatarUrl String?
+  createdAt DateTime @default(now())
+
+  memberships  OrganizationMember[]
+  groupMembers GroupMember[]
+}
+
+// The Organization/Tenant (Church, NGO, Corporate, etc.)
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  type      String   @default("CHURCH")
+  createdAt DateTime @default(now())
+
+  members OrganizationMember[]
+  groups  Group[]
+}
+
+// Links a User to an Organization and defines their high-level role
+model OrganizationMember {
+  id             String       @id @default(uuid())
+  userId         String
+  organizationId String
+  role           String       @default("MEMBER") // PASTOR, LEADER, OPERATIONS, MEMBER
+  createdAt      DateTime     @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
+// A specific meeting or group within an Organization
+model Group {
+  id             String       @id @default(uuid())
+  organizationId String
+  name           String       // e.g., Youth Ministry, Choir
+  description    String?
+  createdAt      DateTime     @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members      GroupMember[]
+}
+
+// A User's membership in a specific Group and their approval status
+model GroupMember {
+  id        String   @id @default(uuid())
+  groupId   String
+  userId    String
+  role      String   @default("MEMBER") // LEADER, MEMBER
+  status    String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  createdAt DateTime @default(now())
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+}
