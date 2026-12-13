@@ -1,8 +1,8 @@
 # Software Requirements Specification (SRS)
 ## Taxis — Multi-Tenant Church & Organization Management System
 
-**Version:** 2.0  
-**Date:** December 11, 2026  
+**Version:** 3.0  
+**Date:** December 13, 2026  
 **Status:** Baseline Specification
 
 ### Revision History
@@ -10,6 +10,7 @@
 | :--- | :--- | :--- |
 | 1.0 | 2026-12-11 | Initial draft capturing implemented multi-tenant schema, API, web dashboard, and mobile app. |
 | 2.0 | 2026-12-11 | Added RBAC permission matrix, end-to-end user journeys, onboarding & church modules (households, events/check-in, announcements), planned API spec, and measurable NFRs. |
+| 3.0 | 2026-12-13 | Phases 1-4 implemented: JWT authentication, RBAC middleware, group workflows (approve/reject, CRUD, re-application), organizations & invites, events/attendance, households, announcements, web & mobile login flows, and Figma-synced design tokens. Full API reference moved to `docs/API.md`. |
 
 ---
 
@@ -65,7 +66,8 @@ Taxis uses a **shared-database, shared-schema** multi-tenant architecture:
 - **MEMBER:** Active participant in the group.
 
 ### 2.4 Constraints & Current State
-- Authentication is not yet active; web and mobile clients currently simulate a logged-in user (e.g., via an "Acting As" selector) against the seeded `st-mark` tenant.
+- **[Implemented]** Authentication is active (JWT bearer tokens). Web and mobile clients sign in with real accounts; the seeded demo accounts (password `Password123!`) replace the former "Acting As" simulation.
+- Web design tokens are synced from the Figma file *Taxis — Web Starter Design System* into `frontend/app/globals.css` (`@theme`).
 - Local development requires Express on port `5000`, Next.js on port `3000`, and Expo Metro on port `8081`.
 
 ---
@@ -149,37 +151,38 @@ erDiagram
 - `GroupMember`: `@@unique([groupId, userId])`
 - Cascade deletes (`onDelete: Cascade`) clean up dependent memberships when a parent User, Organization, or Group is deleted.
 
-### 4.2 Planned Schema Extensions
+### 4.2 Church Operations Schema *(Implemented in migration `church_operations_auth`)*
+- `Organization.description?` and `GroupMember.updatedAt` were added; `organizationId` columns are indexed.
 - **`Event`:** `id`, `organizationId`, `groupId?`, `title`, `description?`, `location?`, `startsAt`, `endsAt?`, `createdAt`.
 - **`Attendance`:** `id`, `eventId`, `userId`, `checkedInAt`, `checkedInById?` (`@@unique([eventId, userId])`).
 - **`Household` / `HouseholdMember`:** Links family members (e.g., `HEAD`, `SPOUSE`, `CHILD`) for pastoral care and youth check-in.
 - **`Announcement`:** `id`, `organizationId`, `groupId?`, `authorId`, `title`, `body`, `publishedAt`.
-- **`Invite`:** `id`, `organizationId`, `code` (unique), `role`, `expiresAt`, `maxUses?`.
+- **`Invite`:** `id`, `organizationId`, `code` (unique), `role`, `expiresAt?`, `maxUses?`, `uses`, `createdById?`.
 
 ---
 
 ## 5. Core User Journeys (Use Cases)
 
-### UC-1: New Church Onboarding *(Planned)*
+### UC-1: New Church Onboarding *(Implemented)*
 1. A Pastor registers a `User` account and creates a new `Organization` (providing church name and unique `slug`).
 2. The system automatically assigns the creator as `OrganizationMember` with role `PASTOR`.
 3. The Pastor creates initial ministries (e.g., *Youth Ministry*, *Choir*) and generates an invite link or QR code.
 
-### UC-2: Congregation Member Joins a Church *(Planned)*
-1. A member scans the church QR code or opens the invite link in the mobile app or web browser.
+### UC-2: Congregation Member Joins a Church *(Implemented — invite code/link; QR rendering planned)*
+1. A member opens the invite link (`/register?invite=CODE`) or enters the invite code in the mobile app or web browser.
 2. They register/sign in and are linked to the `Organization` as `MEMBER`.
 
-### UC-3: Requesting & Approving Group Membership *(Partially Implemented)*
+### UC-3: Requesting & Approving Group Membership *(Implemented — notifications planned for Phase 5)*
 1. **Request [Implemented]:** A member browses groups on Web (`/groups` or `/`) or Mobile and taps **Request to Join**.
 2. The backend validates tenant membership, prevents duplicates (`409`), and creates a `GroupMember` with `status: "PENDING"`.
-3. **Approval [Planned]:** A `LEADER` of that group (or `PASTOR`) opens the Pending Requests queue on the dashboard and clicks **Approve** or **Reject**.
-4. The member's status updates to `APPROVED` (or `REJECTED`) and they receive a notification.
+3. **Approval [Implemented]:** A `LEADER` of that group (or `PASTOR`) opens the Pending Requests queue on the dashboard and clicks **Approve** or **Reject**.
+4. The member's status updates to `APPROVED` (or `REJECTED`); a rejected member may re-apply (status returns to `PENDING`). Push notification of the decision is planned for Phase 5.
 
-### UC-4: Event Check-In *(Planned)*
+### UC-4: Event Check-In *(Implemented — QR scanning planned)*
 1. Operations/Leaders create an upcoming event (e.g., *Sunday Liturgy* or *Youth Meeting*).
-2. At the event, attendees check in via mobile QR code or a Leader marks attendance on the roster.
+2. At the event, attendees self check-in from the mobile app (or check in their whole household), or a Leader marks attendance on the roster.
 
-### UC-5: Multi-Organization Switching *(Planned)*
+### UC-5: Multi-Organization Switching *(Implemented)*
 1. A user belonging to two organizations (e.g., a local church and a diocese-wide ministry) selects their active tenant from a workspace switcher.
 2. All dashboard views, groups, and notifications immediately scope to the chosen organization.
 
@@ -191,35 +194,35 @@ Status legend: **[Implemented]** = built in current codebase | **[Planned]** = u
 
 ### 6.1 Multi-Tenancy & Onboarding
 - **FR-1.1 [Implemented]:** Middleware (`loadOrganization`) resolves `:slug` to `req.organization` and returns `404` if not found.
-- **FR-1.2 [Planned]:** `POST /api/organizations`, `GET /api/orgs/:slug`, and `PATCH /api/orgs/:slug` for creating, viewing, and updating tenant details.
-- **FR-1.3 [Planned]:** Shareable invite codes/links allowing users to join a specific organization.
+- **FR-1.2 [Implemented]:** `POST /api/organizations`, `GET /api/orgs/:slug`, and `PATCH /api/orgs/:slug` for creating, viewing, and updating tenant details.
+- **FR-1.3 [Implemented]:** Shareable invite codes/links allowing users to join a specific organization.
 
 ### 6.2 Users, Members & Households
 - **FR-2.1 [Implemented]:** `GET /api/orgs/:slug/users` lists all members in an organization with their organization role and `joinedAt`, sorted by `lastName`, `firstName`, excluding `password`.
 - **FR-2.2 [Implemented]:** Web Dashboard provides real-time search (name/email) and role filter pills (`ALL`, `PASTOR`, `LEADER`, `MEMBER`).
-- **FR-2.3 [Planned]:** Role management endpoint allowing `PASTOR` to promote/change a member's organization role.
-- **FR-2.4 [Planned]:** Household grouping so families can be viewed and checked in together.
+- **FR-2.3 [Implemented]:** Role management endpoint allowing `PASTOR` to promote/change a member's organization role.
+- **FR-2.4 [Implemented]:** Household grouping so families can be viewed and checked in together.
 
 ### 6.3 Groups & Ministries
 - **FR-3.1 [Implemented]:** `GET /api/orgs/:slug/groups` returns all groups in the organization with `approvedCount` and `pendingCount`.
 - **FR-3.2 [Implemented]:** Web (`/`, `/groups`) and Mobile (`mobile/src/app/index.tsx`) display group cards with descriptions and member counts.
-- **FR-3.3 [Planned]:** Full group CRUD (`POST`, `PATCH`, `DELETE /api/orgs/:slug/groups`) and leader assignment.
-- **FR-3.4 [Planned]:** Endpoints to fetch a group's member list (`GET /api/orgs/:slug/groups/:groupId/members`) and a user's current group memberships (`GET /api/orgs/:slug/users/:userId/groups`) so UI buttons reflect persisted membership state on initial load.
+- **FR-3.3 [Implemented]:** Full group CRUD (`POST`, `PATCH`, `DELETE /api/orgs/:slug/groups`) and leader assignment.
+- **FR-3.4 [Implemented]:** Endpoints to fetch a group's member list (`GET /api/orgs/:slug/groups/:groupId/members`) and a user's current group memberships (`GET /api/orgs/:slug/users/:userId/groups`) so UI buttons reflect persisted membership state on initial load.
 
 ### 6.4 Group Join & Approval Workflow
-- **FR-4.1 [Implemented]:** `POST /api/orgs/:slug/groups/:groupId/join` creates a `GroupMember` (`role: "MEMBER"`, `status: "PENDING"`), enforcing tenant boundaries (`404`/`403`) and duplicate protection (`409`).
+- **FR-4.1 [Implemented]:** `POST /api/orgs/:slug/groups/:groupId/join` creates a `GroupMember` (`role: "MEMBER"`, `status: "PENDING"`) for the authenticated user, enforcing tenant boundaries (`404`/`403`) and duplicate protection (`409`).
 - **FR-4.2 [Implemented]:** Web and Mobile UI handle submitting requests, displaying `Pending Approval`, and surfacing duplicate/error feedback.
-- **FR-4.3 [Planned]:** Approval/rejection endpoint (`PATCH /api/orgs/:slug/groups/:groupId/members/:memberId`) with re-application policy for rejected requests.
+- **FR-4.3 [Implemented]:** Approval/rejection endpoint (`PATCH /api/orgs/:slug/groups/:groupId/members/:memberId`) with re-application policy for rejected requests.
 
 ### 6.5 Authentication & Authorization
-- **FR-5.1 [Planned]:** `POST /api/auth/register` and `POST /api/auth/login` using bcrypt/Argon2 password hashing (minimum 8 characters).
-- **FR-5.2 [Planned]:** JWT or HTTP-only session cookie authentication; protected routes derive `userId` from the verified token rather than trusting request body input.
-- **FR-5.3 [Planned]:** RBAC middleware enforcing the Permission Matrix in Section 3.
+- **FR-5.1 [Implemented]:** `POST /api/auth/register` and `POST /api/auth/login` using bcrypt password hashing (minimum 8 characters).
+- **FR-5.2 [Implemented]:** JWT or HTTP-only session cookie authentication; protected routes derive `userId` from the verified token rather than trusting request body input.
+- **FR-5.3 [Implemented]:** RBAC middleware enforcing the Permission Matrix in Section 3.
 
 ### 6.6 Events, Attendance & Announcements
-- **FR-6.1 [Planned]:** Event CRUD (`GET/POST/PATCH/DELETE /api/orgs/:slug/events`) with `?upcoming=true` filtering and optional group association.
-- **FR-6.2 [Planned]:** Attendance check-in endpoint and summary metrics on the dashboard.
-- **FR-6.3 [Planned]:** Organization-wide and group-scoped announcements with Expo push notifications on mobile.
+- **FR-6.1 [Implemented]:** Event CRUD (`GET/POST/PATCH/DELETE /api/orgs/:slug/events`) with `?upcoming=true` filtering and optional group association.
+- **FR-6.2 [Implemented]:** Attendance check-in endpoint and summary metrics on the dashboard.
+- **FR-6.3 [Implemented / Planned]:** Organization-wide and group-scoped announcements are implemented; Expo push notifications are planned for Phase 5.
 
 ---
 
@@ -227,24 +230,17 @@ Status legend: **[Implemented]** = built in current codebase | **[Planned]** = u
 
 Base URL (local development): `http://localhost:5000`
 
-### 7.1 Implemented Endpoints
-| Method | Endpoint | Request Body | Success Response | Error Codes |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/` | — | `200` Health check text | — |
-| `GET` | `/api/orgs/:slug/users` | — | `200` Array of `{ id, email, firstName, lastName, avatarUrl, role, joinedAt }` | `404` |
-| `GET` | `/api/orgs/:slug/groups` | — | `200` Array of `{ id, organizationId, name, description, createdAt, approvedCount, pendingCount }` | `404` |
-| `POST` | `/api/orgs/:slug/groups/:groupId/join` | `{ "userId": "<uuid>" }` | `201` Created `GroupMember` (`status: "PENDING"`) | `400`, `403`, `404`, `409` |
+All endpoints from Phases 1–4 are implemented and documented with request/response shapes and RBAC rules in [`docs/API.md`](./docs/API.md). Key route groups:
 
-### 7.2 Planned Core Endpoints
-| Method | Endpoint | Purpose |
-| :--- | :--- | :--- |
-| `POST` | `/api/auth/register`, `/api/auth/login` | Account creation and authentication |
-| `GET/POST` | `/api/organizations`, `/api/orgs/:slug` | Create and fetch organization details |
-| `POST` | `/api/orgs/:slug/groups` | Create a new ministry/group |
-| `GET` | `/api/orgs/:slug/groups/:groupId/members` | List approved and pending members of a group |
-| `GET` | `/api/orgs/:slug/users/:userId/groups` | List a user's group memberships and statuses |
-| `PATCH` | `/api/orgs/:slug/groups/:groupId/members/:memberId` | Approve or reject a pending join request |
-| `GET/POST` | `/api/orgs/:slug/events` | List upcoming events and create new events |
+| Scope | Endpoints |
+| :--- | :--- |
+| **Health & Auth** | `GET /`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` |
+| **Onboarding & Invites** | `POST /api/organizations`, `GET /api/invites/:code`, `POST /api/invites/:code/accept` |
+| **Organization & Members** | `GET/PATCH /api/orgs/:slug`, `GET /stats`, `GET /users`, `PATCH /members/:userId/role`, `DELETE /members/:userId`, `GET /users/:userId/groups`, `GET /join-requests`, `GET/POST/DELETE /invites` |
+| **Groups & Approvals** | `GET/POST /groups`, `PATCH/DELETE /groups/:groupId`, `GET /groups/:groupId/members`, `POST /groups/:groupId/join`, `PATCH/DELETE /groups/:groupId/members/:memberId` |
+| **Events & Check-In** | `GET/POST /events`, `GET/PATCH/DELETE /events/:eventId`, `POST /events/:eventId/checkin`, `DELETE /events/:eventId/checkin/:userId`, `GET /events/:eventId/attendance` |
+| **Announcements** | `GET/POST /announcements`, `DELETE /announcements/:announcementId` |
+| **Households** | `GET/POST /households`, `PATCH/DELETE /households/:householdId`, `POST/PATCH/DELETE /households/:householdId/members` |
 
 ---
 
@@ -263,15 +259,14 @@ Base URL (local development): `http://localhost:5000`
 
 ## 9. Phased Implementation Roadmap
 
-1. **Phase 1 — Database & Connectivity (Immediate):**
-   - Verify Supabase PostgreSQL connection (URL-encode `@` as `%40` in `.env` if needed), run initial PostgreSQL migration, and seed St. Mark Church.
-   - Replace hardcoded `TEST_USER_ID` in `mobile/src/app/index.tsx` with dynamic user selection.
-2. **Phase 2 — Complete Group Workflows:**
-   - Add group member listing, user-membership lookup, and Leader/Pastor approve/reject endpoints.
-   - Wire pending approval actions directly into the Web Dashboard.
-3. **Phase 3 — Authentication & RBAC:**
-   - Implement registration, login, password hashing, JWT/session middleware, and role guards across Web and Mobile.
-4. **Phase 4 — Church Operations:**
-   - Add `Event`, `Attendance`, `Household`, and `Announcement` models, endpoints, and UI screens.
-5. **Phase 5 — Production Readiness:**
-   - Automated API/UI tests, Expo push notifications, deployment (Vercel for Web, managed Node host for API, EAS for Mobile), and monitoring.
+1. **Phase 1 — Database & Connectivity *(Completed)*:**
+   - Supabase PostgreSQL connected, migrations applied, and multi-tenant demo data seeded (`st-mark` and `diocese-youth`).
+   - Replaced hardcoded `TEST_USER_ID` in `mobile/` with real authentication and quick-pick demo sign-in.
+2. **Phase 2 — Complete Group Workflows *(Completed)*:**
+   - Added group CRUD, group member listing, user-membership lookup, re-application after rejection, and Leader/Pastor approve/reject workflows in Web and Mobile.
+3. **Phase 3 — Authentication & RBAC *(Completed)*:**
+   - Implemented registration, login, bcrypt password hashing, JWT bearer auth, RBAC middleware, and login/onboarding/workspace-switching flows across Web and Mobile.
+4. **Phase 4 — Church Operations *(Completed)*:**
+   - Added `Event`, `Attendance`, `Household`, `Announcement`, and `Invite` models, endpoints, and full UI screens across Web and Mobile, plus Figma-synced design tokens.
+5. **Phase 5 — Production Readiness *(Next)*:**
+   - Automated UI tests (backend smoke test `npm run test:api` already covers 121 API checks), QR code generation/scanning, Expo push notifications, deployment (Vercel for Web, managed Node host for API, EAS for Mobile), and monitoring.

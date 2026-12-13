@@ -1,17 +1,102 @@
 @import "tailwindcss";
 
-:root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+/*
+ * Taxis Design System — Precision Workspace Tokens (Linear / Stripe / Attio craft)
+ */
+@theme {
+  /* Surfaces */
+  --color-page: #fafafa;
+  --color-surface: #ffffff;
+  --color-subtle: #f4f4f5;
+  --color-hero: #09090b;
+  --color-sidebar: #fbfbfc;
+
+  /* Hairline Borders */
+  --color-line: #e4e4e7;
+  --color-line-subtle: #f1f1f4;
+
+  /* Typography Ink */
+  --color-ink: #09090b;
+  --color-ink-secondary: #3f3f46;
+  --color-ink-muted: #71717a;
+  --color-ink-inverse: #ffffff;
+
+  /* Brand & Accent */
+  --color-brand: #4f46e5;
+  --color-brand-hover: #4338ca;
+  --color-brand-soft: #eef2ff;
+  --color-brand-ink: #3730a3;
+  --color-gold: #d97706;
+  --color-gold-soft: #fef3c7;
+
+  /* Semantic Status */
+  --color-success-soft: #ecfdf5;
+  --color-success: #059669;
+  --color-warning-soft: #fffbeb;
+  --color-warning: #d97706;
+  --color-danger-soft: #fef2f2;
+  --color-danger: #dc2626;
+
+  /* Organization Roles */
+  --color-pastor-soft: #f5f3ff;
+  --color-pastor: #6d28d9;
+  --color-leader-soft: #eff6ff;
+  --color-leader: #2563eb;
+  --color-ops-soft: #f0fdfa;
+  --color-ops: #0d9488;
+
+  /* Crisp Radii */
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 14px;
+
+  /* Precision Shadows */
+  --shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04);
+  --shadow-card-hover: 0 4px 16px -4px rgba(9, 9, 11, 0.08), 0 1px 2px rgba(9, 9, 11, 0.04);
+  --shadow-panel: 0 16px 48px -12px rgba(9, 9, 11, 0.18), 0 0 0 1px rgba(9, 9, 11, 0.04);
+
+  /* Typography */
+  --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-instrument-serif), Georgia, "Times New Roman", serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.hero-sanctuary {
+  background-color: var(--color-hero);
+  background-image:
+    radial-gradient(560px circle at 95% 5%, rgba(79, 70, 229, 0.25), transparent 60%),
+    radial-gradient(560px circle at 5% 95%, rgba(217, 119, 6, 0.14), transparent 60%);
+}
+
+.brand-emblem {
+  background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%);
+  box-shadow: 0 2px 8px -1px rgba(79, 70, 229, 0.35);
+}
+
+/* Subtle precision scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #d4d4d8 transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #d4d4d8;
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #a1a1aa;
 }

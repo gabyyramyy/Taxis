@@ -8,54 +8,72 @@ datasource db {
 
 // Global system user (can belong to multiple organizations)
 model User {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  password  String   // Will be hashed later
-  firstName String
-  lastName  String
-  avatarUrl String?
-  createdAt DateTime @default(now())
+  id             String    @id @default(uuid())
+  email          String    @unique
+  password       String // bcrypt hash - never returned by the API
+  firstName      String
+  lastName       String
+  avatarUrl      String?
+  faceDescriptor Json? // 128-float face embedding vector for photo check-in (no raw photo stored)
+  faceEnrolledAt DateTime?
+  createdAt      DateTime  @default(now())
 
-  memberships  OrganizationMember[]
-  groupMembers GroupMember[]
+  memberships      OrganizationMember[]
+  groupMembers     GroupMember[]
+  attendances      Attendance[]         @relation("AttendanceUser")
+  checkIns         Attendance[]         @relation("AttendanceCheckedInBy")
+  households       HouseholdMember[]
+  announcements    Announcement[]
+  eventsCreated    Event[]
+  invitesCreated   Invite[]
 }
 
 // The Organization/Tenant (Church, NGO, Corporate, etc.)
 model Organization {
-  id        String   @id @default(uuid())
-  name      String
-  slug      String   @unique
-  type      String   @default("CHURCH")
-  createdAt DateTime @default(now())
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  type        String   @default("CHURCH")
+  description String?
+  createdAt   DateTime @default(now())
 
-  members OrganizationMember[]
-  groups  Group[]
+  members       OrganizationMember[]
+  groups        Group[]
+  events        Event[]
+  households    Household[]
+  announcements Announcement[]
+  invites       Invite[]
 }
 
 // Links a User to an Organization and defines their high-level role
 model OrganizationMember {
-  id             String       @id @default(uuid())
+  id             String   @id @default(uuid())
   userId         String
   organizationId String
-  role           String       @default("MEMBER") // PASTOR, LEADER, OPERATIONS, MEMBER
-  createdAt      DateTime     @default(now())
+  role           String   @default("MEMBER") // PASTOR, LEADER, OPERATIONS, MEMBER
+  createdAt      DateTime @default(now())
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([userId, organizationId])
+  @@index([organizationId])
 }
 
-// A specific meeting or group within an Organization
+// A specific ministry or group within an Organization
 model Group {
-  id             String       @id @default(uuid())
+  id             String   @id @default(uuid())
   organizationId String
-  name           String       // e.g., Youth Ministry, Choir
+  name           String // e.g., Youth Ministry, Choir
   description    String?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime @default(now())
 
-  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  members      GroupMember[]
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members       GroupMember[]
+  events        Event[]
+  announcements Announcement[]
+
+  @@index([organizationId])
 }
 
 // A User's membership in a specific Group and their approval status
@@ -66,9 +84,109 @@ model GroupMember {
   role      String   @default("MEMBER") // LEADER, MEMBER
   status    String   @default("PENDING") // PENDING, APPROVED, REJECTED
   createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 
   group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([groupId, userId])
+  @@index([userId])
+}
+
+// A scheduled gathering (e.g., Sunday Liturgy, Youth Meeting)
+model Event {
+  id             String    @id @default(uuid())
+  organizationId String
+  groupId        String?
+  createdById    String?
+  title          String
+  description    String?
+  location       String?
+  startsAt       DateTime
+  endsAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  group        Group?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  attendances  Attendance[]
+
+  @@index([organizationId, startsAt])
+}
+
+// A check-in record for one user at one event
+model Attendance {
+  id            String   @id @default(uuid())
+  eventId       String
+  userId        String
+  checkedInById String?
+  checkedInAt   DateTime @default(now())
+
+  event       Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user        User  @relation("AttendanceUser", fields: [userId], references: [id], onDelete: Cascade)
+  checkedInBy User? @relation("AttendanceCheckedInBy", fields: [checkedInById], references: [id], onDelete: SetNull)
+
+  @@unique([eventId, userId])
+}
+
+// A family unit inside an organization
+model Household {
+  id             String   @id @default(uuid())
+  organizationId String
+  name           String // e.g., "The Fahmy Family"
+  createdAt      DateTime @default(now())
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members      HouseholdMember[]
+
+  @@index([organizationId])
+}
+
+model HouseholdMember {
+  id           String   @id @default(uuid())
+  householdId  String
+  userId       String
+  relationship String   @default("OTHER") // HEAD, SPOUSE, CHILD, OTHER
+  createdAt    DateTime @default(now())
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([householdId, userId])
+  @@index([userId])
+}
+
+// Organization-wide (groupId = null) or group-scoped announcement
+model Announcement {
+  id             String   @id @default(uuid())
+  organizationId String
+  groupId        String?
+  authorId       String?
+  title          String
+  body           String
+  publishedAt    DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  group        Group?       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  author       User?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, publishedAt])
+}
+
+// Shareable code that lets a user join an organization with a given role
+model Invite {
+  id             String    @id @default(uuid())
+  organizationId String
+  createdById    String?
+  code           String    @unique
+  role           String    @default("MEMBER")
+  expiresAt      DateTime?
+  maxUses        Int?
+  uses           Int       @default(0)
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
 }
