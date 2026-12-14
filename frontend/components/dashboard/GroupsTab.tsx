@@ -362,6 +362,7 @@ export function GroupsTab({
             const busy = busyGroupId === group.id;
             const myM = group.myMembership;
             const canEdit = isManager || isGroupLeader(group);
+            const canViewRoster = group.canViewRoster ?? (canEdit || myM?.status === "APPROVED");
             const accents = [
               { bar: "bg-brand", badge: "bg-brand-soft text-brand-ink" },
               { bar: "bg-ops", badge: "bg-ops-soft text-ops" },
@@ -381,8 +382,11 @@ export function GroupsTab({
                   <div className="flex items-start justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => loadRoster(group)}
-                      className="flex items-center gap-3 text-left group/title cursor-pointer min-w-0"
+                      disabled={!canViewRoster}
+                      onClick={() => canViewRoster && loadRoster(group)}
+                      className={`flex items-center gap-3 text-left group/title min-w-0 ${
+                        canViewRoster ? "cursor-pointer" : "cursor-default"
+                      }`}
                     >
                       <div className={`w-10 h-10 rounded-control ${accent.badge} flex items-center justify-center font-bold text-xs shrink-0`}>
                         {group.name.slice(0, 2).toUpperCase()}
@@ -451,14 +455,20 @@ export function GroupsTab({
                 </div>
 
                 <div className="pt-4 border-t border-line-subtle space-y-3">
-                  {/* Counts & Roster Trigger */}
+                  {/* Counts & Roster Trigger (only shown when caller is authorized for this ministry) */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-control bg-success-soft text-success">
-                        <UserCheck className="w-3.5 h-3.5" />
-                        {group.approvedCount} Approved
-                      </span>
-                      {group.pendingCount > 0 && (
+                      {canViewRoster ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-control bg-success-soft text-success">
+                          <UserCheck className="w-3.5 h-3.5" />
+                          {group.approvedCount} Approved
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-medium text-ink-muted">
+                          Join to view ministry roster
+                        </span>
+                      )}
+                      {canEdit && group.pendingCount > 0 && (
                         <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-control bg-warning-soft text-warning">
                           <Clock className="w-3.5 h-3.5" />
                           {group.pendingCount} Pending
@@ -466,14 +476,16 @@ export function GroupsTab({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => loadRoster(group)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:text-brand-ink transition cursor-pointer shrink-0"
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      Roster
-                    </button>
+                    {canViewRoster && (
+                      <button
+                        type="button"
+                        onClick={() => loadRoster(group)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:text-brand-ink transition cursor-pointer shrink-0"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        Roster
+                      </button>
+                    )}
                   </div>
 
                   {/* Persisted myMembership state */}

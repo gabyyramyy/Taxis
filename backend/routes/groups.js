@@ -10,6 +10,7 @@ const {
   findGroupInOrg,
   canManageGroup,
   assertCanManageGroup,
+  isInternalCommittee,
 } = require('../lib/rbac');
 
 const router = express.Router({ mergeParams: true });
@@ -38,10 +39,19 @@ async function assertNameAvailable(organizationId, name, exceptGroupId) {
   if (clash) throw new HttpError(409, `A group named "${clash.name}" already exists`);
 }
 
-// GET /groups - all groups with counts, leaders, and the caller's own membership
+// GET /groups - strictly scoped per role:
+// - PASTOR / OPERATIONS: all ministries with full counts
+// - LEADER: ONLY ministries they lead or belong to (pendingCount hidden on non-led groups)
+// - MEMBER: public joinable ministries (hides internal committees unless member; hides pendingCount; roster allowed only when APPROVED)
 router.get('/', async (req, res) => {
+  const role = req.membership.role;
+  const manager = isManager(role);
+
   const groups = await prisma.group.findMany({
-    where: { organizationId: req.organization.id },
+    where: {
+      organizationId: req.organization.id,
+      ...(role === 'LEADER' ? { members: { some: { userId: req.userId } } } : {}),
+    },
     include: {
       members: {
         select: {
@@ -56,13 +66,26 @@ router.get('/', async (req, res) => {
     orderBy: { name: 'asc' },
   });
 
+  const visible = groups.filter((group) => {
+    if (manager || role === 'LEADER') return true;
+    const mine = group.members.find((m) => m.userId === req.userId);
+    if (mine) return true;
+    return !isInternalCommittee(group.name);
+  });
+
   res.json(
-    groups.map(({ members, ...group }) => {
+    visible.map(({ members, ...group }) => {
       const mine = members.find((m) => m.userId === req.userId);
+      const isLeaderOfGroup = mine?.role === 'LEADER' && mine?.status === 'APPROVED';
+      const isApprovedHere = mine?.status === 'APPROVED';
+      const canManageHere = manager || isLeaderOfGroup;
+      const canViewRoster = canManageHere || isApprovedHere;
+
       return {
         ...group,
-        approvedCount: members.filter((m) => m.status === 'APPROVED').length,
-        pendingCount: members.filter((m) => m.status === 'PENDING').length,
+        approvedCount: canViewRoster ? members.filter((m) => m.status === 'APPROVED').length : 0,
+        pendingCount: canManageHere ? members.filter((m) => m.status === 'PENDING').length : 0,
+        canViewRoster,
         leaders: members.filter((m) => m.role === 'LEADER' && m.status === 'APPROVED').map((m) => m.user),
         myMembership: mine ? { id: mine.id, role: mine.role, status: mine.status } : null,
       };
@@ -125,7 +148,9 @@ router.delete('/:groupId', requireOrgRole('PASTOR', 'OPERATIONS'), async (req, r
 });
 
 // GET /groups/:groupId/members[?status=PENDING]
-// Managers and this group's leaders see every request; others see approved members only.
+// Managers and this group's leaders see every request (with emails).
+// Approved members of this group see approved member names only (no emails).
+// Users who are NOT managers, leaders, or approved members of this group get 403.
 router.get('/:groupId/members', async (req, res) => {
   const group = await findGroupInOrg(req, req.params.groupId);
   const manages = await canManageGroup(req, group.id);
@@ -133,15 +158,24 @@ router.get('/:groupId/members', async (req, res) => {
   if (status !== undefined && !['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
     throw new HttpError(400, 'status must be PENDING, APPROVED or REJECTED');
   }
-  if (!manages && status && status !== 'APPROVED') {
-    throw new HttpError(403, 'Only managers of this group can view pending or rejected requests');
+  if (!manages) {
+    const myMembership = await prisma.groupMember.findUnique({
+      where: { groupId_userId: { groupId: group.id, userId: req.userId } },
+      select: { status: true },
+    });
+    if (!myMembership || myMembership.status !== 'APPROVED') {
+      throw new HttpError(403, 'You are not authorized to view this ministry roster');
+    }
+    if (status && status !== 'APPROVED') {
+      throw new HttpError(403, 'Only managers of this group can view pending or rejected requests');
+    }
   }
   const members = await prisma.groupMember.findMany({
     where: { groupId: group.id, ...(manages ? (status ? { status } : {}) : { status: 'APPROVED' }) },
     include: { user: { select: userSelect } },
     orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
   });
-  const showEmail = req.membership.role !== 'MEMBER' || manages;
+  const showEmail = manages;
   res.json(members.map((m) => shapeMember(m, showEmail, req.userId)));
 });
 
@@ -149,6 +183,9 @@ router.get('/:groupId/members', async (req, res) => {
 // Re-application policy: a REJECTED request can be re-submitted (becomes PENDING again).
 router.post('/:groupId/join', async (req, res) => {
   const group = await findGroupInOrg(req, req.params.groupId);
+  if (!isManager(req.membership.role) && isInternalCommittee(group.name)) {
+    throw new HttpError(403, 'This committee is invitation-only and managed by church leadership');
+  }
   const existing = await prisma.groupMember.findUnique({
     where: { groupId_userId: { groupId: group.id, userId: req.userId } },
   });

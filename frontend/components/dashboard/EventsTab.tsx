@@ -139,7 +139,9 @@ export function EventsTab({
         await Promise.all([
           api.getEvents(slug, { upcoming: scope === "upcoming" }),
           api.getGroups(slug),
-          api.getUsers(slug),
+          myRole !== "MEMBER"
+            ? api.getUsers(slug)
+            : Promise.resolve<OrgMember[]>([]),
           api.getHouseholds(slug),
         ]);
       setEvents(eventsData);
@@ -151,7 +153,7 @@ export function EventsTab({
     } finally {
       setLoading(false);
     }
-  }, [slug, scope]);
+  }, [slug, scope, myRole]);
 
   useEffect(() => {
     let cancelled = false;
@@ -161,7 +163,9 @@ export function EventsTab({
           await Promise.all([
             api.getEvents(slug, { upcoming: scope === "upcoming" }),
             api.getGroups(slug),
-            api.getUsers(slug),
+            myRole !== "MEMBER"
+              ? api.getUsers(slug)
+              : Promise.resolve<OrgMember[]>([]),
             api.getHouseholds(slug),
           ]);
         if (cancelled) return;
@@ -181,7 +185,7 @@ export function EventsTab({
     return () => {
       cancelled = true;
     };
-  }, [slug, scope, refreshKey]);
+  }, [slug, scope, myRole, refreshKey]);
 
   function openCreateModal() {
     setEditingEvent(null);
@@ -554,10 +558,12 @@ export function EventsTab({
                               Org-wide
                             </span>
                           )}
-                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-success-soft text-success inline-flex items-center gap-1 tabular-nums">
-                            <Users className="w-3 h-3" />
-                            {ev.attendanceCount} checked in
-                          </span>
+                          {ev.attendanceCount !== null && (
+                            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-success-soft text-success inline-flex items-center gap-1 tabular-nums">
+                              <Users className="w-3 h-3" />
+                              {ev.attendanceCount} checked in
+                            </span>
+                          )}
                         </div>
                         <h3 className="mt-1.5 text-base font-bold text-ink">
                           {ev.title}

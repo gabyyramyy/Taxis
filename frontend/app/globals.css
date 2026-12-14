@@ -1,63 +1,67 @@
 @import "tailwindcss";
 
 /*
- * Taxis Design System — Precision Workspace Tokens (Linear / Stripe / Attio craft)
+ * Taxis Design System — Imperial Navy & Burnished Gold (Prosperum-inspired Executive Parish Theme)
+ * Synced with Figma "Taxis Tokens".
  */
 @theme {
   /* Surfaces */
-  --color-page: #fafafa;
+  --color-page: #f7f6f2;
   --color-surface: #ffffff;
-  --color-subtle: #f4f4f5;
-  --color-hero: #09090b;
-  --color-sidebar: #fbfbfc;
+  --color-subtle: #efede7;
+  --color-hero: #132238;
+  --color-hero-elevated: #1b2f4d;
+  --color-sidebar: #132238;
 
   /* Hairline Borders */
-  --color-line: #e4e4e7;
-  --color-line-subtle: #f1f1f4;
+  --color-line: #e4e1d8;
+  --color-line-subtle: #efede7;
 
   /* Typography Ink */
-  --color-ink: #09090b;
-  --color-ink-secondary: #3f3f46;
-  --color-ink-muted: #71717a;
+  --color-ink: #142136;
+  --color-ink-secondary: #435166;
+  --color-ink-muted: #6c7a8e;
   --color-ink-inverse: #ffffff;
 
-  /* Brand & Accent */
-  --color-brand: #4f46e5;
-  --color-brand-hover: #4338ca;
-  --color-brand-soft: #eef2ff;
-  --color-brand-ink: #3730a3;
-  --color-gold: #d97706;
-  --color-gold-soft: #fef3c7;
+  /* Primary Burnished Gold & Deep Navy Brand */
+  --color-brand: #b89146;
+  --color-brand-hover: #a17c38;
+  --color-brand-soft: #f7f1e3;
+  --color-brand-ink: #8a6829;
+  --color-navy: #132238;
+  --color-navy-soft: #eaf0f7;
+  --color-gold: #b89146;
+  --color-gold-soft: #f7f1e3;
 
   /* Semantic Status */
-  --color-success-soft: #ecfdf5;
-  --color-success: #059669;
-  --color-warning-soft: #fffbeb;
-  --color-warning: #d97706;
-  --color-danger-soft: #fef2f2;
-  --color-danger: #dc2626;
+  --color-success-soft: #ecf8f2;
+  --color-success: #157347;
+  --color-warning-soft: #fcf5e3;
+  --color-warning: #b07c1a;
+  --color-danger-soft: #fdf0f0;
+  --color-danger: #c0392b;
 
   /* Organization Roles */
-  --color-pastor-soft: #f5f3ff;
-  --color-pastor: #6d28d9;
-  --color-leader-soft: #eff6ff;
-  --color-leader: #2563eb;
-  --color-ops-soft: #f0fdfa;
-  --color-ops: #0d9488;
+  --color-pastor-soft: #f7f1e3;
+  --color-pastor: #8a6829;
+  --color-leader-soft: #eaf0f7;
+  --color-leader: #1b3a63;
+  --color-ops-soft: #eaf6f4;
+  --color-ops: #146c63;
 
-  /* Crisp Radii */
+  /* Crisp Luxury Radii */
   --radius-control: 8px;
   --radius-card: 12px;
-  --radius-panel: 14px;
+  --radius-panel: 16px;
 
-  /* Precision Shadows */
-  --shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04);
-  --shadow-card-hover: 0 4px 16px -4px rgba(9, 9, 11, 0.08), 0 1px 2px rgba(9, 9, 11, 0.04);
-  --shadow-panel: 0 16px 48px -12px rgba(9, 9, 11, 0.18), 0 0 0 1px rgba(9, 9, 11, 0.04);
+  /* Soft Diffuse Elevation Shadows */
+  --shadow-card: 0 2px 10px -2px rgba(19, 34, 56, 0.06), 0 1px 2px rgba(19, 34, 56, 0.04);
+  --shadow-card-hover: 0 14px 32px -10px rgba(19, 34, 56, 0.14), 0 2px 6px rgba(19, 34, 56, 0.05);
+  --shadow-panel: 0 24px 54px -16px rgba(19, 34, 56, 0.28);
 
-  /* Typography */
+  /* Typography (Playfair Display serif headings + Geist UI) */
   --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-display: var(--font-instrument-serif), Georgia, "Times New Roman", serif;
+  --font-display: var(--font-playfair-display), Georgia, "Times New Roman", serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -69,22 +73,38 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-.hero-sanctuary {
-  background-color: var(--color-hero);
+.hero-navy {
+  background-color: #132238;
   background-image:
-    radial-gradient(560px circle at 95% 5%, rgba(79, 70, 229, 0.25), transparent 60%),
-    radial-gradient(560px circle at 5% 95%, rgba(217, 119, 6, 0.14), transparent 60%);
+    radial-gradient(680px circle at 88% 18%, rgba(184, 145, 70, 0.2), transparent 55%),
+    linear-gradient(135deg, rgba(19, 34, 56, 0.94) 0%, rgba(27, 47, 77, 0.86) 55%, rgba(19, 34, 56, 0.96) 100%);
+}
+
+.hero-sanctuary {
+  background-color: #132238;
+  background-image:
+    radial-gradient(600px circle at 92% 10%, rgba(184, 145, 70, 0.22), transparent 55%),
+    radial-gradient(600px circle at 8% 95%, rgba(35, 62, 102, 0.5), transparent 60%);
+}
+
+.gold-button {
+  background: linear-gradient(180deg, #c49c4f 0%, #b0883e 100%);
+  box-shadow: 0 4px 14px -4px rgba(184, 145, 70, 0.55);
+}
+.gold-button:hover {
+  background: linear-gradient(180deg, #b89146 0%, #9b7532 100%);
 }
 
 .brand-emblem {
-  background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%);
-  box-shadow: 0 2px 8px -1px rgba(79, 70, 229, 0.35);
+  background: linear-gradient(135deg, #1d3456 0%, #132238 100%);
+  border: 1px solid rgba(184, 145, 70, 0.65);
+  box-shadow: 0 4px 12px -2px rgba(19, 34, 56, 0.35);
 }
 
-/* Subtle precision scrollbar */
+/* Subtle refined scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #d4d4d8 transparent;
+  scrollbar-color: #d4cfc3 transparent;
 }
 *::-webkit-scrollbar {
   width: 6px;
@@ -94,9 +114,9 @@ body {
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background: #d4d4d8;
+  background: #d4cfc3;
   border-radius: 9999px;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: #a1a1aa;
+  background: #b5ae9e;
 }

@@ -3,7 +3,7 @@ const express = require('express');
 const prisma = require('../prisma/client');
 const { HttpError, validate } = require('../lib/http');
 const { z, requiredText, id } = require('../lib/common');
-const { isManager, findGroupInOrg, isGroupLeader } = require('../lib/rbac');
+const { isManager, findGroupInOrg, isGroupLeader, approvedGroupIds } = require('../lib/rbac');
 
 const router = express.Router({ mergeParams: true });
 
@@ -17,19 +17,21 @@ const include = {
 // approved members and to managers.
 router.get('/', async (req, res) => {
   const orgId = req.organization.id;
-  let visibility = {};
+  const andFilters = [{ organizationId: orgId }];
+
   if (!isManager(req.membership.role)) {
-    const myGroups = await prisma.groupMember.findMany({
-      where: { userId: req.userId, status: 'APPROVED', group: { organizationId: orgId } },
-      select: { groupId: true },
-    });
-    visibility = { OR: [{ groupId: null }, { groupId: { in: myGroups.map((g) => g.groupId) } }] };
+    const myGroups = await approvedGroupIds(req.userId, orgId);
+    if (req.query.groupId && !myGroups.includes(String(req.query.groupId))) {
+      throw new HttpError(403, 'You are not authorized to view announcements for this ministry');
+    }
+    andFilters.push({ OR: [{ groupId: null }, { groupId: { in: myGroups } }] });
   }
-  const where = { organizationId: orgId, ...visibility };
-  if (req.query.groupId) where.groupId = String(req.query.groupId);
+  if (req.query.groupId) {
+    andFilters.push({ groupId: String(req.query.groupId) });
+  }
 
   const announcements = await prisma.announcement.findMany({
-    where,
+    where: { AND: andFilters },
     include,
     orderBy: { publishedAt: 'desc' },
     take: 100,

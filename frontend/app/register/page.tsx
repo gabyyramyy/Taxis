@@ -140,18 +140,26 @@ function RegisterFormContent() {
   return (
     <div className="min-h-screen bg-page flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-lg w-full mx-auto bg-surface rounded-panel border border-line p-6 sm:p-8 shadow-card">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-card bg-brand text-ink-inverse flex items-center justify-center shrink-0">
-            <Church className="w-5 h-5" />
+        <div className="flex items-center justify-between gap-3 mb-6">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full brand-emblem text-brand flex items-center justify-center shrink-0">
+              <Church className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-display text-2xl font-semibold text-ink tracking-tight">
+                Create your Taxis account
+              </h1>
+              <p className="text-xs text-ink-muted">
+                Join your church with an invite code or start a new workspace
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xl font-bold text-ink tracking-tight">
-              Create your Taxis account
-            </h1>
-            <p className="text-xs text-ink-muted">
-              Join your church with an invite code or start a new workspace
-            </p>
-          </div>
+          <Link
+            href="/welcome"
+            className="text-xs font-medium text-brand-ink hover:text-brand transition shrink-0"
+          >
+            ← Home
+          </Link>
         </div>
 
         {error && (
@@ -412,7 +420,7 @@ function RegisterFormContent() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-2.5 px-4 rounded-control bg-brand text-ink-inverse font-semibold text-sm hover:opacity-95 transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-control gold-button text-ink-inverse font-semibold text-sm transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
           >
             {submitting ? (
               <>

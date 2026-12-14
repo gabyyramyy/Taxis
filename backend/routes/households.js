@@ -3,7 +3,7 @@ const express = require('express');
 const prisma = require('../prisma/client');
 const { HttpError, validate } = require('../lib/http');
 const { z, requiredText, id } = require('../lib/common');
-const { requireOrgRole } = require('../lib/rbac');
+const { isManager, requireOrgRole, leaderScopedUserIds } = require('../lib/rbac');
 
 const router = express.Router({ mergeParams: true });
 
@@ -32,12 +32,42 @@ async function assertOrgMembers(req, userIds) {
   if (found !== new Set(userIds).size) throw new HttpError(400, 'Every household member must belong to this organization');
 }
 
-// GET /households - PASTOR/OPERATIONS/LEADER see all; MEMBER sees only their own household(s)
+// GET /households - strictly role-scoped:
+// - PASTOR / OPERATIONS: all church households with member emails
+// - LEADER: ONLY households containing members of their led ministries (+ own household)
+// - MEMBER: ONLY their own household(s), masking other members' emails
 router.get('/', async (req, res) => {
-  const where = { organizationId: req.organization.id };
-  if (req.membership.role === 'MEMBER') where.members = { some: { userId: req.userId } };
+  const orgId = req.organization.id;
+  const role = req.membership.role;
+  const where = { organizationId: orgId };
+  let allowedEmailUserIds = null; // null means full access (PASTOR/OPS)
+
+  if (role === 'LEADER') {
+    const scopedIds = await leaderScopedUserIds(req.userId, orgId);
+    where.members = { some: { userId: { in: scopedIds } } };
+    allowedEmailUserIds = new Set(scopedIds);
+  } else if (role === 'MEMBER') {
+    where.members = { some: { userId: req.userId } };
+    allowedEmailUserIds = new Set([req.userId]);
+  }
+
   const households = await prisma.household.findMany({ where, include, orderBy: { name: 'asc' } });
-  res.json(households);
+  if (isManager(role)) {
+    return res.json(households);
+  }
+
+  res.json(
+    households.map((h) => ({
+      ...h,
+      members: h.members.map((m) => ({
+        ...m,
+        user: {
+          ...m.user,
+          email: allowedEmailUserIds.has(m.userId) ? m.user.email : null,
+        },
+      })),
+    }))
+  );
 });
 
 const memberInput = z.object({ userId: id(), relationship: z.enum(RELATIONSHIPS).optional() });

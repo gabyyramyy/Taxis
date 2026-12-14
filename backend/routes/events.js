@@ -3,7 +3,7 @@ const express = require('express');
 const prisma = require('../prisma/client');
 const { HttpError, validate } = require('../lib/http');
 const { z, optionalText, requiredText, isoDate, id } = require('../lib/common');
-const { isManager, findGroupInOrg, isGroupLeader } = require('../lib/rbac');
+const { isManager, findGroupInOrg, isGroupLeader, approvedGroupIds, ledGroupIds } = require('../lib/rbac');
 
 const router = express.Router({ mergeParams: true });
 
@@ -18,9 +18,9 @@ const eventInclude = (userId) => ({
   attendances: { where: { userId }, select: { checkedInAt: true } },
 });
 
-const shapeEvent = ({ _count, attendances, ...event }) => ({
+const shapeEvent = ({ _count, attendances, ...event }, showCount = true) => ({
   ...event,
-  attendanceCount: _count.attendances,
+  attendanceCount: showCount ? _count.attendances : null,
   myCheckedInAt: attendances[0]?.checkedInAt ?? null,
 });
 
@@ -29,6 +29,24 @@ async function canManageEvent(req, groupId) {
   if (isManager(req.membership.role)) return true;
   if (!groupId) return false;
   return isGroupLeader(req.userId, groupId);
+}
+
+// Who is authorized to see / check into an event?
+// Managers see all; org-wide events (groupId === null) are visible to all;
+// group-scoped events are visible ONLY to managers and APPROVED members/leaders of that group.
+async function canViewEvent(req, groupId) {
+  if (isManager(req.membership.role) || !groupId) return true;
+  const gm = await prisma.groupMember.findUnique({
+    where: { groupId_userId: { groupId, userId: req.userId } },
+    select: { status: true },
+  });
+  return gm?.status === 'APPROVED';
+}
+
+async function assertCanViewEvent(req, groupId) {
+  if (!(await canViewEvent(req, groupId))) {
+    throw new HttpError(403, 'You are not authorized to access this ministry event');
+  }
 }
 
 async function assertCanManageEvent(req, groupId) {
@@ -49,24 +67,48 @@ async function findEventInOrg(req, eventId) {
 }
 
 // GET /events[?upcoming=true][&groupId=...]
+// Strictly scoped: managers see all; LEADER & MEMBER see ONLY org-wide + their APPROVED/led groups' events.
+// attendanceCount is exposed ONLY when the caller can manage the event.
 router.get('/', async (req, res) => {
-  const where = { organizationId: req.organization.id };
-  if (req.query.groupId) where.groupId = String(req.query.groupId);
+  const orgId = req.organization.id;
+  const manager = isManager(req.membership.role);
+  const andFilters = [{ organizationId: orgId }];
+
+  let ledSet = new Set();
+  if (!manager) {
+    const [approved, led] = await Promise.all([
+      approvedGroupIds(req.userId, orgId),
+      ledGroupIds(req.userId, orgId),
+    ]);
+    ledSet = new Set(led);
+    andFilters.push({ OR: [{ groupId: null }, { groupId: { in: approved } }] });
+  }
+
+  if (req.query.groupId) {
+    andFilters.push({ groupId: String(req.query.groupId) });
+  }
+
   const upcoming = req.query.upcoming === 'true';
   if (upcoming) {
     const now = new Date();
-    where.OR = [
-      { endsAt: { gte: now } },
-      { endsAt: null, startsAt: { gte: new Date(now.getTime() - ONGOING_WINDOW_MS) } },
-    ];
+    andFilters.push({
+      OR: [
+        { endsAt: { gte: now } },
+        { endsAt: null, startsAt: { gte: new Date(now.getTime() - ONGOING_WINDOW_MS) } },
+      ],
+    });
   }
+
   const events = await prisma.event.findMany({
-    where,
+    where: { AND: andFilters },
     include: eventInclude(req.userId),
     orderBy: { startsAt: upcoming ? 'asc' : 'desc' },
     take: 200,
   });
-  res.json(events.map(shapeEvent));
+
+  res.json(
+    events.map((ev) => shapeEvent(ev, manager || (!!ev.groupId && ledSet.has(ev.groupId))))
+  );
 });
 
 router.get('/:eventId', async (req, res) => {
@@ -75,7 +117,9 @@ router.get('/:eventId', async (req, res) => {
     include: eventInclude(req.userId),
   });
   if (!event) throw new HttpError(404, 'Event not found in this organization');
-  res.json({ ...shapeEvent(event), canManage: await canManageEvent(req, event.groupId) });
+  await assertCanViewEvent(req, event.groupId);
+  const manages = await canManageEvent(req, event.groupId);
+  res.json({ ...shapeEvent(event, manages), canManage: manages });
 });
 
 const eventFields = {
@@ -159,6 +203,7 @@ const checkinSchema = z
 //   { householdId }    -> check in a whole family at once (FR-2.4)
 router.post('/:eventId/checkin', async (req, res) => {
   const event = await findEventInOrg(req, req.params.eventId);
+  await assertCanViewEvent(req, event.groupId);
   const input = validate(checkinSchema, req.body);
 
   let userIds;

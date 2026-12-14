@@ -76,6 +76,7 @@ export interface AcceptInviteResponse {
 }
 
 export interface OrgStats {
+  scope?: "ORG" | "LEADER" | "MEMBER";
   members: number;
   roleCounts: Record<OrgRole, number>;
   groups: number;
@@ -111,6 +112,7 @@ export interface OrgGroup {
   createdAt: string;
   approvedCount: number;
   pendingCount: number;
+  canViewRoster?: boolean;
   leaders: Array<{
     id: string;
     firstName: string;
@@ -175,7 +177,7 @@ export interface OrgEvent {
   createdAt: string;
   group: { id: string; name: string } | null;
   createdBy: { id: string; firstName: string; lastName: string } | null;
-  attendanceCount: number;
+  attendanceCount: number | null;
   myCheckedInAt: string | null;
   canManage?: boolean;
 }

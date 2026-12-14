@@ -11,6 +11,7 @@ import {
   ChevronsUpDown,
   Church,
   Command,
+  Globe,
   Home,
   Layers,
   Loader2,
@@ -29,7 +30,9 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
+import type { OrgRole } from "@/lib/types";
 import { Avatar, RoleBadge } from "@/components/ui";
+import { LandingPage } from "@/components/LandingPage";
 import { AiAssistantDrawer } from "./AiAssistantDrawer";
 import { OverviewTab, type DashboardTab } from "./OverviewTab";
 import { MembersTab } from "./MembersTab";
@@ -55,23 +58,24 @@ interface NavItem {
   description: string;
   icon: React.ComponentType<{ className?: string }>;
   section: "WORKSPACE" | "OPERATIONS" | "ADMIN";
-  managersOnly?: boolean;
+  allowedRoles?: OrgRole[];
 }
 
 const NAV_ITEMS: NavItem[] = [
   {
     id: "overview",
     label: "Overview",
-    description: "Live metrics, attendance charts & approval inbox",
+    description: "Live metrics, schedule & updates",
     icon: Layers,
     section: "WORKSPACE",
   },
   {
     id: "members",
     label: "Members",
-    description: "Directory, roles & congregation roster",
+    description: "Authorized congregation & ministry roster",
     icon: Users,
     section: "WORKSPACE",
+    allowedRoles: ["PASTOR", "OPERATIONS", "LEADER"],
   },
   {
     id: "groups",
@@ -90,7 +94,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     id: "announcements",
     label: "Announcements",
-    description: "Parish & ministry updates with AI drafting",
+    description: "Parish & ministry updates",
     icon: Megaphone,
     section: "OPERATIONS",
   },
@@ -107,7 +111,7 @@ const NAV_ITEMS: NavItem[] = [
     description: "Organization profile & invite links",
     icon: Settings,
     section: "ADMIN",
-    managersOnly: true,
+    allowedRoles: ["PASTOR", "OPERATIONS"],
   },
 ];
 
@@ -141,14 +145,13 @@ export function DashboardShell() {
 
   useEffect(() => {
     if (!ready) return;
-    if (!user) {
-      router.replace("/login");
-    } else if (memberships.length === 0) {
+    if (user && memberships.length === 0) {
       router.replace("/onboarding");
     }
   }, [ready, user, memberships.length, router]);
 
   useEffect(() => {
+    if (!user) return;
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -163,7 +166,7 @@ export function DashboardShell() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     if (!switcherOpen) return;
@@ -212,23 +215,42 @@ export function DashboardShell() {
   const displayedPendingCount = canReview ? pendingCount : 0;
 
   const visibleNavItems = useMemo(
-    () => NAV_ITEMS.filter((item) => !item.managersOnly || canManage),
-    [canManage]
+    () =>
+      NAV_ITEMS.filter(
+        (item) => !item.allowedRoles || item.allowedRoles.includes(myRole)
+      ).map((item) => {
+        if (myRole === "MEMBER" && item.id === "households") {
+          return { ...item, label: "My Family" };
+        }
+        if (myRole === "LEADER" && item.id === "members") {
+          return { ...item, label: "My Members" };
+        }
+        if (myRole === "LEADER" && item.id === "groups") {
+          return { ...item, label: "My Ministries" };
+        }
+        return item;
+      }),
+    [myRole]
+  );
+
+  const visibleTabIds = useMemo(
+    () => new Set(visibleNavItems.map((i) => i.id)),
+    [visibleNavItems]
   );
 
   const rawTab = searchParams.get("tab") as DashboardTab | null;
   const activeTab: DashboardTab = useMemo(() => {
     if (!rawTab || !VALID_TABS.includes(rawTab)) return "overview";
-    if (rawTab === "settings" && !canManage) return "overview";
+    if (!visibleTabIds.has(rawTab)) return "overview";
     return rawTab;
-  }, [rawTab, canManage]);
+  }, [rawTab, visibleTabIds]);
 
   const activeNavMeta =
     visibleNavItems.find((i) => i.id === activeTab) ?? visibleNavItems[0];
 
   const navigateTab = useCallback(
     (tab: DashboardTab) => {
-      const nextTab = tab === "settings" && !canManage ? "overview" : tab;
+      const nextTab = visibleTabIds.has(tab) ? tab : "overview";
       const params = new URLSearchParams(searchParams.toString());
       if (nextTab === "overview") {
         params.delete("tab");
@@ -239,7 +261,7 @@ export function DashboardShell() {
       setMobileNavOpen(false);
       router.push(query ? `/?${query}` : "/", { scroll: false });
     },
-    [canManage, router, searchParams]
+    [visibleTabIds, router, searchParams]
   );
 
   const handleSwitchWorkspace = useCallback(
@@ -268,6 +290,10 @@ export function DashboardShell() {
     }
   }, [refreshMe, router]);
 
+  if (ready && !user) {
+    return <LandingPage />;
+  }
+
   if (!ready || !user || !activeMembership) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-page">
@@ -282,9 +308,9 @@ export function DashboardShell() {
   const org = activeMembership.organization;
 
   const renderSidebarContent = () => (
-    <div className="flex flex-col h-full justify-between px-3 py-3.5 gap-4">
+    <div className="flex flex-col h-full justify-between px-3 py-4 gap-4 text-ink-inverse">
       <div className="space-y-4">
-        {/* Linear-style Compact Workspace Switcher Header */}
+        {/* Imperial Navy Workspace Switcher Header */}
         <div className="flex items-center justify-between gap-1">
           <div className="relative flex-1 min-w-0" ref={switcherRef}>
             <button
@@ -292,28 +318,28 @@ export function DashboardShell() {
               onClick={() => setSwitcherOpen((open) => !open)}
               aria-expanded={switcherOpen}
               aria-haspopup="listbox"
-              className="w-full px-2 py-1.5 rounded-control hover:bg-subtle transition flex items-center justify-between gap-2 text-left cursor-pointer"
+              className="w-full px-2 py-1.5 rounded-control hover:bg-hero-elevated/80 transition flex items-center justify-between gap-2 text-left cursor-pointer"
             >
               <span className="flex items-center gap-2.5 min-w-0">
-                <span className="w-7 h-7 rounded-control brand-emblem text-ink-inverse flex items-center justify-center shrink-0">
-                  <Church className="w-3.5 h-3.5" />
+                <span className="w-8 h-8 rounded-full brand-emblem text-brand flex items-center justify-center shrink-0">
+                  <Church className="w-4 h-4" />
                 </span>
                 <span className="min-w-0 leading-tight">
-                  <span className="block text-[13px] font-semibold text-ink truncate">
+                  <span className="block text-[13px] font-semibold text-ink-inverse truncate">
                     {org.name}
                   </span>
-                  <span className="block text-[10px] font-mono text-ink-muted truncate">
+                  <span className="block text-[10px] font-mono text-brand/85 truncate">
                     taxis / {org.slug}
                   </span>
                 </span>
               </span>
-              <ChevronsUpDown className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+              <ChevronsUpDown className="w-3.5 h-3.5 text-ink-inverse/55 shrink-0" />
             </button>
 
             {switcherOpen && (
               <div
                 role="listbox"
-                className="absolute left-0 right-0 mt-1.5 bg-surface rounded-card border border-line shadow-panel py-1.5 z-50"
+                className="absolute left-0 right-0 mt-1.5 bg-surface text-ink rounded-card border border-line shadow-panel py-1.5 z-50"
               >
                 <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                   Workspaces
@@ -359,7 +385,7 @@ export function DashboardShell() {
                       setSwitcherOpen(false);
                       setMobileNavOpen(false);
                     }}
-                    className="w-full px-2 py-1.5 rounded-control text-xs font-medium text-brand hover:bg-brand-soft transition flex items-center gap-2"
+                    className="w-full px-2 py-1.5 rounded-control text-xs font-medium text-brand-ink hover:bg-brand-soft transition flex items-center gap-2"
                   >
                     <PlusCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>Create or join church</span>
@@ -373,13 +399,13 @@ export function DashboardShell() {
             type="button"
             onClick={() => setMobileNavOpen(false)}
             aria-label="Close menu"
-            className="lg:hidden p-1.5 rounded-control text-ink-muted hover:text-ink hover:bg-subtle transition cursor-pointer"
+            className="lg:hidden p-1.5 rounded-control text-ink-inverse/65 hover:text-ink-inverse hover:bg-hero-elevated/80 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Quick Search Trigger inside Sidebar (Linear style) */}
+        {/* Quick Search Trigger inside Navy Sidebar */}
         <button
           type="button"
           onClick={() => {
@@ -387,13 +413,13 @@ export function DashboardShell() {
             setCommandOpen(true);
             setMobileNavOpen(false);
           }}
-          className="w-full px-2.5 py-1.5 rounded-control bg-surface border border-line text-xs text-ink-muted hover:text-ink hover:border-ink-muted/40 transition flex items-center justify-between gap-2 cursor-pointer shadow-2xs"
+          className="w-full px-2.5 py-1.5 rounded-control bg-hero-elevated/70 border border-ink-inverse/15 text-xs text-ink-inverse/70 hover:text-ink-inverse hover:border-brand/50 transition flex items-center justify-between gap-2 cursor-pointer"
         >
           <span className="flex items-center gap-2">
             <Search className="w-3.5 h-3.5" />
             <span>Quick jump…</span>
           </span>
-          <kbd className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-subtle text-[10px] font-mono text-ink-muted">
+          <kbd className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-hero/80 border border-ink-inverse/10 text-[10px] font-mono text-ink-inverse/60">
             <Command className="w-2.5 h-2.5" />K
           </kbd>
         </button>
@@ -405,7 +431,7 @@ export function DashboardShell() {
             if (items.length === 0) return null;
             return (
               <div key={section} className="space-y-0.5">
-                <p className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider uppercase text-ink-muted">
+                <p className="px-2.5 pb-1 text-[10px] font-semibold tracking-[0.14em] uppercase text-ink-inverse/45">
                   {section}
                 </p>
                 {items.map((item) => {
@@ -418,10 +444,10 @@ export function DashboardShell() {
                       key={item.id}
                       type="button"
                       onClick={() => navigateTab(item.id)}
-                      className={`relative w-full px-2.5 py-1.5 rounded-control text-[13px] transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                      className={`relative w-full px-2.5 py-2 rounded-control text-[13px] transition-colors flex items-center justify-between gap-2 cursor-pointer ${
                         isActive
-                          ? "text-ink font-semibold"
-                          : "text-ink-secondary font-medium hover:text-ink hover:bg-subtle/60"
+                          ? "text-ink-inverse font-semibold"
+                          : "text-ink-inverse/72 font-medium hover:text-ink-inverse hover:bg-hero-elevated/60"
                       }`}
                     >
                       {isActive && (
@@ -432,19 +458,21 @@ export function DashboardShell() {
                             stiffness: 420,
                             damping: 32,
                           }}
-                          className="absolute inset-0 rounded-control bg-surface border border-line shadow-2xs"
-                        />
+                          className="absolute inset-0 rounded-control bg-hero-elevated border border-brand/40 shadow-2xs"
+                        >
+                          <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-brand" />
+                        </motion.span>
                       )}
                       <span className="relative z-10 flex items-center gap-2.5 min-w-0">
                         <Icon
                           className={`w-4 h-4 shrink-0 ${
-                            isActive ? "text-brand" : "text-ink-muted"
+                            isActive ? "text-brand" : "text-ink-inverse/50"
                           }`}
                         />
                         <span className="truncate">{item.label}</span>
                       </span>
                       {showPendingPill && (
-                        <span className="relative z-10 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-warning-soft text-warning ring-1 ring-inset ring-warning/20 tabular-nums">
+                        <span className="relative z-10 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-brand/20 text-brand-soft ring-1 ring-inset ring-brand/40 tabular-nums">
                           {displayedPendingCount}
                         </span>
                       )}
@@ -457,26 +485,35 @@ export function DashboardShell() {
         </nav>
       </div>
 
-      {/* Bottom: Ask Taxis AI + Profile */}
-      <div className="space-y-2.5 pt-3 border-t border-line-subtle">
+      {/* Bottom: Ask Taxis AI + Landing Link + Profile */}
+      <div className="space-y-2.5 pt-3 border-t border-ink-inverse/12">
         <button
           type="button"
           onClick={() => {
             setAiOpen(true);
             setMobileNavOpen(false);
           }}
-          className="w-full px-3 py-2 rounded-control bg-brand-soft/80 hover:bg-brand-soft border border-brand/20 text-brand-ink text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer"
+          className="w-full px-3 py-2 rounded-control gold-button text-ink-inverse text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer"
         >
           <span className="flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-brand" />
+            <Sparkles className="w-3.5 h-3.5" />
             <span>Ask Taxis AI</span>
           </span>
-          <kbd className="px-1.5 py-0.5 rounded bg-surface/80 text-[10px] font-mono text-brand">
+          <kbd className="px-1.5 py-0.5 rounded bg-hero/30 text-[10px] font-mono text-ink-inverse/90">
             ⌘J
           </kbd>
         </button>
 
-        <div className="px-2 py-2 rounded-control hover:bg-subtle/60 transition flex items-center justify-between gap-2">
+        <Link
+          href="/welcome"
+          onClick={() => setMobileNavOpen(false)}
+          className="w-full px-2.5 py-1.5 rounded-control text-xs font-medium text-ink-inverse/70 hover:text-ink-inverse hover:bg-hero-elevated/60 transition flex items-center gap-2"
+        >
+          <Globe className="w-3.5 h-3.5 text-brand/85 shrink-0" />
+          <span>Public Church Page</span>
+        </Link>
+
+        <div className="px-2 py-2 rounded-control bg-hero-elevated/45 border border-ink-inverse/10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <Avatar
               firstName={user.firstName}
@@ -485,10 +522,10 @@ export function DashboardShell() {
               size="sm"
             />
             <div className="min-w-0 leading-tight">
-              <p className="text-xs font-semibold text-ink truncate">
+              <p className="text-xs font-semibold text-ink-inverse truncate">
                 {user.firstName} {user.lastName}
               </p>
-              <p className="text-[10px] font-medium text-ink-muted uppercase tracking-wide mt-0.5">
+              <p className="text-[10px] font-semibold text-brand/90 uppercase tracking-wider mt-0.5">
                 {myRole}
               </p>
             </div>
@@ -499,7 +536,7 @@ export function DashboardShell() {
             onClick={logout}
             title="Sign Out"
             aria-label="Sign Out"
-            className="p-1.5 rounded-control text-ink-muted hover:text-danger hover:bg-danger-soft transition cursor-pointer shrink-0"
+            className="p-1.5 rounded-control text-ink-inverse/60 hover:text-ink-inverse hover:bg-danger/30 transition cursor-pointer shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
           </button>
@@ -510,8 +547,8 @@ export function DashboardShell() {
 
   return (
     <div className="min-h-screen flex bg-page text-ink">
-      {/* Desktop Left Rail (240px) */}
-      <aside className="hidden lg:block w-60 shrink-0 bg-sidebar border-r border-line sticky top-0 h-screen overflow-y-auto">
+      {/* Desktop Left Rail (248px) — Deep Imperial Navy */}
+      <aside className="hidden lg:block w-62 shrink-0 bg-sidebar border-r border-ink-inverse/10 sticky top-0 h-screen overflow-y-auto">
         {renderSidebarContent()}
       </aside>
 
@@ -531,7 +568,7 @@ export function DashboardShell() {
               animate={{ x: 0 }}
               exit={{ x: "-100%" }}
               transition={{ type: "spring", damping: 30, stiffness: 350 }}
-              className="relative z-10 w-64 max-w-[82vw] bg-sidebar border-r border-line shadow-panel h-full overflow-y-auto"
+              className="relative z-10 w-64 max-w-[82vw] bg-sidebar border-r border-ink-inverse/10 shadow-panel h-full overflow-y-auto"
             >
               {renderSidebarContent()}
             </motion.aside>
@@ -620,7 +657,7 @@ export function DashboardShell() {
               />
             )}
 
-            {activeTab === "members" && (
+            {activeTab === "members" && myRole !== "MEMBER" && (
               <MembersTab
                 slug={org.slug}
                 myRole={myRole}

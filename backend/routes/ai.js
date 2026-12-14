@@ -6,7 +6,14 @@ const { GoogleGenAI } = require('@google/genai');
 const prisma = require('../prisma/client');
 const { HttpError, validate } = require('../lib/http');
 const { z, requiredText } = require('../lib/common');
-const { isManager, ledGroupIds, requireOrgRole } = require('../lib/rbac');
+const {
+  isManager,
+  ledGroupIds,
+  approvedGroupIds,
+  leaderScopedUserIds,
+  selfAndHouseholdUserIds,
+  requireOrgRole,
+} = require('../lib/rbac');
 
 const router = express.Router({ mergeParams: true });
 
@@ -34,14 +41,62 @@ async function buildScopedContext(req) {
   const manager = isManager(role);
   const now = new Date();
 
-  const [roleRows, groups, events, callerUser, myApprovedGroups] = await Promise.all([
-    prisma.organizationMember.groupBy({
-      by: ['role'],
-      where: { organizationId: orgId },
-      _count: { _all: true },
+  const [callerUser, myApprovedIds, myLedIds] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: req.userId },
+      select: { firstName: true, lastName: true },
     }),
+    approvedGroupIds(req.userId, orgId),
+    role === 'LEADER' ? ledGroupIds(req.userId, orgId) : Promise.resolve([]),
+  ]);
+  const ledSet = new Set(myLedIds);
+
+  // Scope groups strictly to what the caller may see
+  const groupWhere = manager
+    ? { organizationId: orgId }
+    : role === 'LEADER'
+      ? { organizationId: orgId, id: { in: myLedIds } }
+      : { organizationId: orgId, id: { in: myApprovedIds } };
+
+  // Scope events strictly to org-wide + caller's authorized ministries
+  const eventWhere = manager
+    ? { organizationId: orgId }
+    : {
+        organizationId: orgId,
+        OR: [{ groupId: null }, { groupId: { in: myApprovedIds } }],
+      };
+
+  // Scope households strictly to caller's authorized families
+  let scopedUserIds = null;
+  if (role === 'LEADER') {
+    scopedUserIds = await leaderScopedUserIds(req.userId, orgId);
+  } else if (role === 'MEMBER') {
+    scopedUserIds = await selfAndHouseholdUserIds(req.userId, orgId);
+  }
+
+  const householdWhere = manager
+    ? { organizationId: orgId }
+    : role === 'LEADER'
+      ? { organizationId: orgId, members: { some: { userId: { in: scopedUserIds } } } }
+      : { organizationId: orgId, members: { some: { userId: req.userId } } };
+
+  const announcementWhere = manager
+    ? { organizationId: orgId }
+    : {
+        organizationId: orgId,
+        OR: [{ groupId: null }, { groupId: { in: myApprovedIds } }],
+      };
+
+  const [roleRows, groups, events, pendingRequests, households, announcements] = await Promise.all([
+    manager
+      ? prisma.organizationMember.groupBy({
+          by: ['role'],
+          where: { organizationId: orgId },
+          _count: { _all: true },
+        })
+      : Promise.resolve([]),
     prisma.group.findMany({
-      where: { organizationId: orgId },
+      where: groupWhere,
       include: {
         members: {
           select: {
@@ -54,80 +109,59 @@ async function buildScopedContext(req) {
       orderBy: { name: 'asc' },
     }),
     prisma.event.findMany({
-      where: { organizationId: orgId },
+      where: eventWhere,
       include: {
         group: { select: { name: true } },
         _count: { select: { attendances: true } },
+        attendances: { where: { userId: req.userId }, select: { checkedInAt: true } },
       },
       orderBy: { startsAt: 'asc' },
       take: 15,
     }),
-    prisma.user.findUnique({
-      where: { id: req.userId },
-      select: { firstName: true, lastName: true },
+    manager
+      ? prisma.groupMember.findMany({
+          where: { status: 'PENDING', group: { organizationId: orgId } },
+          include: {
+            group: { select: { name: true } },
+            user: { select: { firstName: true, lastName: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        })
+      : role === 'LEADER' && myLedIds.length > 0
+        ? prisma.groupMember.findMany({
+            where: { status: 'PENDING', groupId: { in: myLedIds } },
+            include: {
+              group: { select: { name: true } },
+              user: { select: { firstName: true, lastName: true } },
+            },
+            orderBy: { createdAt: 'asc' },
+          })
+        : Promise.resolve([]),
+    prisma.household.findMany({
+      where: householdWhere,
+      include: {
+        members: {
+          include: { user: { select: { firstName: true, lastName: true } } },
+        },
+      },
+      orderBy: { name: 'asc' },
     }),
-    prisma.groupMember.findMany({
-      where: { userId: req.userId, status: 'APPROVED', group: { organizationId: orgId } },
-      select: { groupId: true },
+    prisma.announcement.findMany({
+      where: announcementWhere,
+      include: { group: { select: { name: true } } },
+      orderBy: { publishedAt: 'desc' },
+      take: 8,
     }),
   ]);
 
-  let pendingRequests = [];
-  if (manager) {
-    pendingRequests = await prisma.groupMember.findMany({
-      where: { status: 'PENDING', group: { organizationId: orgId } },
-      include: {
-        group: { select: { name: true } },
-        user: { select: { firstName: true, lastName: true } },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
-  } else if (role === 'LEADER') {
-    const led = await ledGroupIds(req.userId, orgId);
-    if (led.length > 0) {
-      pendingRequests = await prisma.groupMember.findMany({
-        where: { status: 'PENDING', groupId: { in: led } },
-        include: {
-          group: { select: { name: true } },
-          user: { select: { firstName: true, lastName: true } },
-        },
-        orderBy: { createdAt: 'asc' },
-      });
-    }
-  }
-
-  const householdWhere =
-    role === 'MEMBER'
-      ? { organizationId: orgId, members: { some: { userId: req.userId } } }
-      : { organizationId: orgId };
-  const households = await prisma.household.findMany({
-    where: householdWhere,
-    include: {
-      members: {
-        include: { user: { select: { firstName: true, lastName: true } } },
-      },
-    },
-    orderBy: { name: 'asc' },
-  });
-
-  const announcementWhere = manager
-    ? { organizationId: orgId }
-    : {
-        organizationId: orgId,
-        OR: [{ groupId: null }, { groupId: { in: myApprovedGroups.map((g) => g.groupId) } }],
-      };
-  const announcements = await prisma.announcement.findMany({
-    where: announcementWhere,
-    include: { group: { select: { name: true } } },
-    orderBy: { publishedAt: 'desc' },
-    take: 8,
-  });
-
   const roleCounts = Object.fromEntries(roleRows.map((r) => [r.role, r._count._all]));
-  const totalMembers = Object.values(roleCounts).reduce((a, b) => a + b, 0);
+  const totalMembers = manager
+    ? Object.values(roleCounts).reduce((a, b) => a + b, 0)
+    : scopedUserIds.length;
 
   return {
     nowIso: now.toISOString(),
+    accessScope: manager ? 'FULL_ORGANIZATION' : role === 'LEADER' ? 'LED_MINISTRIES_ONLY' : 'PERSONAL_AND_HOUSEHOLD_ONLY',
     caller: {
       name: callerUser ? `${callerUser.firstName} ${callerUser.lastName}` : 'User',
       role,
@@ -140,7 +174,7 @@ async function buildScopedContext(req) {
     },
     stats: {
       totalMembers,
-      roleCounts,
+      ...(manager ? { roleCounts } : {}),
       totalGroups: groups.length,
       pendingRequestsVisible: pendingRequests.length,
       householdsVisible: households.length,
@@ -149,7 +183,9 @@ async function buildScopedContext(req) {
       name: g.name,
       description: g.description,
       approvedCount: g.members.filter((m) => m.status === 'APPROVED').length,
-      pendingCount: g.members.filter((m) => m.status === 'PENDING').length,
+      ...(manager || ledSet.has(g.id)
+        ? { pendingCount: g.members.filter((m) => m.status === 'PENDING').length }
+        : {}),
       leaders: g.members
         .filter((m) => m.role === 'LEADER' && m.status === 'APPROVED')
         .map((m) => `${m.user.firstName} ${m.user.lastName}`),
@@ -161,20 +197,25 @@ async function buildScopedContext(req) {
     })),
     upcomingEvents: events
       .filter((e) => e.startsAt >= new Date(now.getTime() - 6 * 3600 * 1000))
-      .map((e) => ({
-        title: e.title,
-        startsAt: e.startsAt.toISOString(),
-        location: e.location,
-        group: e.group?.name ?? 'Org-wide',
-        attendanceCount: e._count.attendances,
-      })),
-    recentEvents: events
-      .filter((e) => e.startsAt < now)
-      .map((e) => ({
-        title: e.title,
-        startsAt: e.startsAt.toISOString(),
-        attendanceCount: e._count.attendances,
-      })),
+      .map((e) => {
+        const canSeeCount = manager || (!!e.groupId && ledSet.has(e.groupId));
+        return {
+          title: e.title,
+          startsAt: e.startsAt.toISOString(),
+          location: e.location,
+          group: e.group?.name ?? 'Org-wide',
+          ...(canSeeCount ? { attendanceCount: e._count.attendances } : { myCheckedIn: e.attendances.length > 0 }),
+        };
+      }),
+    recentEvents: manager || role === 'LEADER'
+      ? events
+          .filter((e) => e.startsAt < now && (manager || (!!e.groupId && ledSet.has(e.groupId))))
+          .map((e) => ({
+            title: e.title,
+            startsAt: e.startsAt.toISOString(),
+            attendanceCount: e._count.attendances,
+          }))
+      : [],
     households: households.map((h) => ({
       name: h.name,
       members: h.members.map((m) => `${m.user.firstName} ${m.user.lastName} (${m.relationship})`),
@@ -213,7 +254,15 @@ function demoChatReply(message, ctx) {
       return ar ? 'لا توجد أحداث قادمة مجدولة حالياً.' : 'No upcoming events are scheduled right now.';
     }
     const list = ctx.upcomingEvents
-      .map((e) => `- ${e.title} (${e.group}) — ${new Date(e.startsAt).toLocaleString()} @ ${e.location || 'TBD'} (${e.attendanceCount} checked in)`)
+      .map((e) => {
+        const statusText =
+          e.attendanceCount !== undefined
+            ? `${e.attendanceCount} checked in`
+            : e.myCheckedIn
+              ? 'checked in'
+              : 'upcoming';
+        return `- ${e.title} (${e.group}) — ${new Date(e.startsAt).toLocaleString()} @ ${e.location || 'TBD'} (${statusText})`;
+      })
       .join('\n');
     return ar ? `الأحداث القادمة في ${ctx.organization.name}:\n${list}` : `Upcoming events at ${ctx.organization.name}:\n${list}`;
   }
@@ -228,7 +277,7 @@ function demoChatReply(message, ctx) {
 
   if (q.includes('group') || q.includes('ministr') || q.includes('خدم') || q.includes('جروب')) {
     const list = ctx.groups
-      .map((g) => `- ${g.name}: ${g.approvedCount} approved, ${g.pendingCount} pending${g.leaders.length ? ` (Leaders: ${g.leaders.join(', ')})` : ''}`)
+      .map((g) => `- ${g.name}: ${g.approvedCount} approved${g.pendingCount !== undefined ? `, ${g.pendingCount} pending` : ''}${g.leaders.length ? ` (Leaders: ${g.leaders.join(', ')})` : ''}`)
       .join('\n');
     return ar ? `الخدمات والمجموعات في ${ctx.organization.name}:\n${list}` : `Ministries in ${ctx.organization.name}:\n${list}`;
   }

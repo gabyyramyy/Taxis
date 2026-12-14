@@ -53,6 +53,7 @@ export function MembersTab({
 }: MembersTabProps) {
   const isPastor = myRole === "PASTOR";
   const canRemoveOthers = myRole === "PASTOR" || myRole === "OPERATIONS";
+  const canEnrollScopedFaces = canRemoveOthers || myRole === "LEADER";
 
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [loading, setLoading] = useState(true);
@@ -170,6 +171,14 @@ export function MembersTab({
 
   return (
     <div className="space-y-6">
+      {myRole === "LEADER" && (
+        <div className="px-4 py-2.5 rounded-card bg-brand-soft/70 border border-brand/25 text-xs text-brand-ink flex items-center gap-2">
+          <Users className="w-4 h-4 text-brand shrink-0" />
+          <span>
+            <strong>Ministry-scoped directory:</strong> You are only seeing members belonging to the ministries you coordinate.
+          </span>
+        </div>
+      )}
       {/* Header & Controls */}
       <div className="bg-surface rounded-card p-4 sm:p-5 border border-line shadow-card flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="relative w-full lg:w-80">
@@ -315,7 +324,7 @@ export function MembersTab({
                     </td>
 
                     <td className="py-4 px-6 text-xs whitespace-nowrap">
-                      {canRemoveOthers || isSelf ? (
+                      {canEnrollScopedFaces || isSelf ? (
                         <button
                           type="button"
                           onClick={() => setFaceEnrollMember(member)}

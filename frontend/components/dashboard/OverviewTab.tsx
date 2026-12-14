@@ -76,6 +76,18 @@ export function OverviewTab({
   onDataMutated,
 }: OverviewTabProps) {
   const canReviewRequests = myRole !== "MEMBER";
+  const isManager = myRole === "PASTOR" || myRole === "OPERATIONS";
+  const isLeader = myRole === "LEADER";
+  const isMember = myRole === "MEMBER";
+
+  const scopeBadgeLabel =
+    myRole === "PASTOR"
+      ? "Pastor · Full Parish Access"
+      : myRole === "OPERATIONS"
+        ? "Operations · Church Logistics"
+        : myRole === "LEADER"
+          ? "Coordinator · Scoped to Your Ministries"
+          : "Member · Personal & Family View";
 
   const [org, setOrg] = useState<OrganizationDetail | null>(null);
   const [stats, setStats] = useState<OrgStats | null>(null);
@@ -109,7 +121,12 @@ export function OverviewTab({
         ] = await Promise.all([
           api.getOrg(slug),
           api.getStats(slug),
-          api.getStatsTrends(slug),
+          canReviewRequests
+            ? api.getStatsTrends(slug)
+            : Promise.resolve<OrgTrends>({
+                attendanceByEvent: [],
+                ministryHealth: [],
+              }),
           api.getEvents(slug, { upcoming: true }),
           api.getAnnouncements(slug),
           canReviewRequests
@@ -182,7 +199,12 @@ export function OverviewTab({
       const [eventsData, statsData, trendsData] = await Promise.all([
         api.getEvents(slug, { upcoming: true }),
         api.getStats(slug),
-        api.getStatsTrends(slug),
+        canReviewRequests
+          ? api.getStatsTrends(slug)
+          : Promise.resolve<OrgTrends>({
+              attendanceByEvent: [],
+              ministryHealth: [],
+            }),
       ]);
       setUpcomingEvents(eventsData);
       setStats(statsData);
@@ -237,20 +259,26 @@ export function OverviewTab({
       {/* Clean Stripe / Linear Page Header (no bulky dark hero banner) */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs text-ink-muted">
+          <div className="flex items-center flex-wrap gap-2 text-xs text-ink-muted">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <span className="w-1.5 h-1.5 rounded-full bg-success" />
               Live · Supabase PostgreSQL
             </span>
             <span>·</span>
-            <span className="font-mono">/{org.slug}</span>
+            <span className="px-2 py-0.5 rounded-full bg-brand-soft text-brand-ink text-[11px] font-semibold border border-brand/20">
+              {scopeBadgeLabel}
+            </span>
           </div>
-          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
+          <h2 className="mt-1 font-display text-3xl font-semibold tracking-tight text-ink">
             Good to see you, {userFirstName}
           </h2>
           <p className="text-xs text-ink-muted mt-0.5">
-            {org.description ||
-              `Here is what is happening across ${org.name} today.`}
+            {isMember
+              ? `Your personal ministries, family household, and upcoming gatherings at ${org.name}.`
+              : isLeader
+                ? `Scoped view showing only the ministries, rosters, events, and families you coordinate.`
+                : org.description ||
+                  `Here is what is happening across ${org.name} today.`}
           </p>
         </div>
 
@@ -265,34 +293,44 @@ export function OverviewTab({
               <span>Ask Taxis AI</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onNavigateTab("announcements")}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-surface border border-line hover:bg-subtle text-xs font-medium text-ink transition cursor-pointer shadow-card"
-          >
-            <Megaphone className="w-3.5 h-3.5 text-ink-muted" />
-            <span>New update</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigateTab("events")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-control bg-ink hover:bg-ink/90 text-ink-inverse text-xs font-medium transition cursor-pointer shadow-card"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New event</span>
-          </button>
+          {!isMember && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigateTab("announcements")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-control bg-surface border border-line hover:bg-subtle text-xs font-medium text-ink transition cursor-pointer shadow-card"
+              >
+                <Megaphone className="w-3.5 h-3.5 text-ink-muted" />
+                <span>New update</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab("events")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-control gold-button text-ink-inverse text-xs font-semibold transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New event</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Unified Stripe-style 4-Column Metric Strip */}
+      {/* Unified Role-Scoped 4-Column Metric Strip */}
       <section className="bg-surface rounded-panel border border-line shadow-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line-subtle overflow-hidden">
         <button
           type="button"
-          onClick={() => onNavigateTab("members")}
+          onClick={() => onNavigateTab(isMember ? "households" : "members")}
           className="p-5 text-left hover:bg-page/70 transition cursor-pointer group"
         >
           <div className="flex items-center justify-between text-xs font-medium text-ink-muted">
-            <span>Total members</span>
+            <span>
+              {isMember
+                ? "My family members"
+                : isLeader
+                  ? "My ministry members"
+                  : "Total members"}
+            </span>
             <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition text-ink" />
           </div>
           <div className="mt-2 flex items-baseline gap-2.5">
@@ -304,19 +342,27 @@ export function OverviewTab({
               {stats.households === 1 ? "household" : "households"}
             </span>
           </div>
-          <div className="mt-3 flex items-center gap-2 text-[11px] text-ink-muted">
-            <span className="text-pastor font-medium">
-              {stats.roleCounts.PASTOR ?? 0} Pastor
-            </span>
-            <span>·</span>
-            <span className="text-ops font-medium">
-              {stats.roleCounts.OPERATIONS ?? 0} Ops
-            </span>
-            <span>·</span>
-            <span className="text-leader font-medium">
-              {stats.roleCounts.LEADER ?? 0} Leader
-            </span>
-          </div>
+          {isManager ? (
+            <div className="mt-3 flex items-center gap-2 text-[11px] text-ink-muted">
+              <span className="text-pastor font-medium">
+                {stats.roleCounts.PASTOR ?? 0} Pastor
+              </span>
+              <span>·</span>
+              <span className="text-ops font-medium">
+                {stats.roleCounts.OPERATIONS ?? 0} Ops
+              </span>
+              <span>·</span>
+              <span className="text-leader font-medium">
+                {stats.roleCounts.LEADER ?? 0} Leader
+              </span>
+            </div>
+          ) : (
+            <p className="mt-3 text-[11px] text-ink-muted">
+              {isMember
+                ? "Connected in your household"
+                : "Approved & pending in your led services"}
+            </p>
+          )}
         </button>
 
         <button
@@ -325,19 +371,29 @@ export function OverviewTab({
           className="p-5 text-left hover:bg-page/70 transition cursor-pointer group"
         >
           <div className="flex items-center justify-between text-xs font-medium text-ink-muted">
-            <span>Active ministries</span>
+            <span>
+              {isMember
+                ? "My ministries"
+                : isLeader
+                  ? "Led ministries"
+                  : "Active ministries"}
+            </span>
             <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition text-ink" />
           </div>
           <div className="mt-2 flex items-baseline gap-2.5">
             <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
               {stats.groups}
             </span>
-            <span className="text-[11px] font-medium text-success bg-success-soft px-1.5 py-0.5 rounded-full tabular-nums">
-              {approvedPct}% approved
-            </span>
+            {!isMember && (
+              <span className="text-[11px] font-medium text-success bg-success-soft px-1.5 py-0.5 rounded-full tabular-nums">
+                {approvedPct}% approved
+              </span>
+            )}
           </div>
           <p className="mt-3 text-[11px] text-ink-muted">
-            {stats.approvedMemberships} active group memberships
+            {isMember
+              ? "Active ministry memberships"
+              : `${stats.approvedMemberships} approved memberships`}
           </p>
         </button>
 
@@ -347,7 +403,13 @@ export function OverviewTab({
           className="p-5 text-left hover:bg-page/70 transition cursor-pointer group"
         >
           <div className="flex items-center justify-between text-xs font-medium text-ink-muted">
-            <span>Approval inbox</span>
+            <span>
+              {isMember
+                ? "My join requests"
+                : isLeader
+                  ? "My approval inbox"
+                  : "Approval inbox"}
+            </span>
             <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition text-ink" />
           </div>
           <div className="mt-2 flex items-baseline gap-2.5">
@@ -356,16 +418,20 @@ export function OverviewTab({
             </span>
             {stats.pendingRequests > 0 ? (
               <span className="text-[11px] font-medium text-warning bg-warning-soft px-1.5 py-0.5 rounded-full">
-                Needs review
+                {isMember ? "Awaiting leader" : "Needs review"}
               </span>
             ) : (
               <span className="text-[11px] font-medium text-success bg-success-soft px-1.5 py-0.5 rounded-full">
-                Inbox zero
+                {isMember ? "All approved" : "Inbox zero"}
               </span>
             )}
           </div>
           <p className="mt-3 text-[11px] text-ink-muted">
-            Waiting for leader or pastor decision
+            {isMember
+              ? "Your pending ministry applications"
+              : isLeader
+                ? "Requests for ministries you coordinate"
+                : "Waiting for leader or pastor decision"}
           </p>
         </button>
 
@@ -375,7 +441,13 @@ export function OverviewTab({
           className="p-5 text-left hover:bg-page/70 transition cursor-pointer group"
         >
           <div className="flex items-center justify-between text-xs font-medium text-ink-muted">
-            <span>30-day check-ins</span>
+            <span>
+              {isMember
+                ? "My 30-day check-ins"
+                : isLeader
+                  ? "30-day service check-ins"
+                  : "30-day check-ins"}
+            </span>
             <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition text-ink" />
           </div>
           <div className="mt-2 flex items-baseline gap-2.5">
@@ -387,12 +459,15 @@ export function OverviewTab({
             </span>
           </div>
           <p className="mt-3 text-[11px] text-ink-muted">
-            Self, roster &amp; household check-ins
+            {isMember
+              ? "Your recorded meeting attendance"
+              : "Self, roster, photo & household check-ins"}
           </p>
         </button>
       </section>
 
-      {/* Interactive Recharts Analytics Row */}
+      {/* Interactive Recharts Analytics Row (Pastor, Operations, and Leader-scoped ONLY) */}
+      {canReviewRequests && (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Area Chart: Attendance Across Gatherings */}
         <div className="lg:col-span-7 bg-surface rounded-panel border border-line shadow-card p-5 flex flex-col justify-between gap-4">
@@ -427,44 +502,44 @@ export function OverviewTab({
                 >
                   <defs>
                     <linearGradient id="taxisAttend" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.22} />
-                      <stop offset="95%" stopColor="#4f46e5" stopOpacity={0} />
+                      <stop offset="5%" stopColor="#132238" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#b89146" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid
                     strokeDasharray="3 3"
                     vertical={false}
-                    stroke="#e4e4e7"
+                    stroke="#e4e1d8"
                   />
                   <XAxis
                     dataKey="label"
-                    tick={{ fontSize: 11, fill: "#71717a" }}
+                    tick={{ fontSize: 11, fill: "#6c7a8e" }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <YAxis
                     allowDecimals={false}
-                    tick={{ fontSize: 11, fill: "#71717a" }}
+                    tick={{ fontSize: 11, fill: "#6c7a8e" }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: "#ffffff",
-                      border: "1px solid #e4e4e7",
+                      border: "1px solid #e4e1d8",
                       borderRadius: "10px",
                       fontSize: "12px",
-                      boxShadow: "0 8px 24px -8px rgba(9,9,11,0.12)",
+                      boxShadow: "0 12px 28px -10px rgba(19,34,56,0.16)",
                     }}
                   />
                   <Area
                     type="monotone"
                     dataKey="attendees"
                     name="Checked in"
-                    stroke="#4f46e5"
-                    strokeWidth={2}
+                    stroke="#132238"
+                    strokeWidth={2.25}
                     fill="url(#taxisAttend)"
-                    activeDot={{ r: 5, fill: "#4f46e5", stroke: "#ffffff", strokeWidth: 2 }}
+                    activeDot={{ r: 5, fill: "#b89146", stroke: "#ffffff", strokeWidth: 2 }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
@@ -485,11 +560,11 @@ export function OverviewTab({
             </div>
             <div className="flex items-center gap-3 text-[11px] text-ink-muted">
               <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-xs bg-brand" />
+                <span className="w-2 h-2 rounded-xs bg-navy" />
                 Approved
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-xs bg-warning" />
+                <span className="w-2 h-2 rounded-xs bg-brand" />
                 Pending
               </span>
             </div>
@@ -510,41 +585,41 @@ export function OverviewTab({
                   <CartesianGrid
                     strokeDasharray="3 3"
                     vertical={false}
-                    stroke="#e4e4e7"
+                    stroke="#e4e1d8"
                   />
                   <XAxis
                     dataKey="name"
-                    tick={{ fontSize: 11, fill: "#71717a" }}
+                    tick={{ fontSize: 11, fill: "#6c7a8e" }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <YAxis
                     allowDecimals={false}
-                    tick={{ fontSize: 11, fill: "#71717a" }}
+                    tick={{ fontSize: 11, fill: "#6c7a8e" }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
-                    cursor={{ fill: "#f4f4f5" }}
+                    cursor={{ fill: "#f7f6f2" }}
                     contentStyle={{
                       backgroundColor: "#ffffff",
-                      border: "1px solid #e4e4e7",
+                      border: "1px solid #e4e1d8",
                       borderRadius: "10px",
                       fontSize: "12px",
-                      boxShadow: "0 8px 24px -8px rgba(9,9,11,0.12)",
+                      boxShadow: "0 12px 28px -10px rgba(19,34,56,0.16)",
                     }}
                   />
                   <Bar
                     dataKey="approved"
                     name="Approved"
-                    fill="#4f46e5"
+                    fill="#132238"
                     radius={[5, 5, 0, 0]}
                     maxBarSize={32}
                   />
                   <Bar
                     dataKey="pending"
                     name="Pending"
-                    fill="#d97706"
+                    fill="#b89146"
                     radius={[5, 5, 0, 0]}
                     maxBarSize={32}
                   />
@@ -554,6 +629,7 @@ export function OverviewTab({
           </div>
         </div>
       </section>
+      )}
 
       {/* Actionable Two-Column Workspace: Approval Inbox + Upcoming Gatherings */}
       <section className="grid grid-cols-1 xl:grid-cols-2 gap-5">
@@ -624,7 +700,7 @@ export function OverviewTab({
                             type="button"
                             disabled={busy}
                             onClick={() => handleReviewRequest(req, "APPROVED")}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-control bg-ink hover:bg-ink/90 text-ink-inverse text-xs font-medium transition disabled:opacity-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-control bg-hero hover:bg-hero-elevated text-ink-inverse text-xs font-medium transition disabled:opacity-50 cursor-pointer"
                           >
                             {busy ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -723,9 +799,11 @@ export function OverviewTab({
                     </div>
 
                     <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-center">
-                      <span className="text-[11px] font-mono text-ink-muted tabular-nums">
-                        {ev.attendanceCount} in
-                      </span>
+                      {ev.attendanceCount !== null && (
+                        <span className="text-[11px] font-mono text-ink-muted tabular-nums">
+                          {ev.attendanceCount} in
+                        </span>
+                      )}
                       <button
                         type="button"
                         disabled={busy}

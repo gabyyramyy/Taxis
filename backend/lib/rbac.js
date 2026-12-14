@@ -67,6 +67,65 @@ async function ledGroupIds(userId, organizationId) {
   return rows.map((r) => r.groupId);
 }
 
+// Group IDs where the current user is an APPROVED member (includes groups they lead).
+async function approvedGroupIds(userId, organizationId) {
+  const rows = await prisma.groupMember.findMany({
+    where: { userId, status: 'APPROVED', group: { organizationId } },
+    select: { groupId: true },
+  });
+  return rows.map((r) => r.groupId);
+}
+
+// Distinct userIds belonging to (APPROVED or PENDING) any group led by this leader, plus themselves.
+async function leaderScopedUserIds(leaderUserId, organizationId) {
+  const led = await ledGroupIds(leaderUserId, organizationId);
+  const set = new Set([leaderUserId]);
+  if (led.length === 0) return [...set];
+  const rows = await prisma.groupMember.findMany({
+    where: {
+      groupId: { in: led },
+      status: { in: ['APPROVED', 'PENDING'] },
+    },
+    select: { userId: true },
+  });
+  for (const r of rows) set.add(r.userId);
+  return [...set];
+}
+
+// Distinct userIds in the caller's own household(s), plus themselves (for MEMBER privacy).
+async function selfAndHouseholdUserIds(userId, organizationId) {
+  const households = await prisma.household.findMany({
+    where: { organizationId, members: { some: { userId } } },
+    include: { members: { select: { userId: true } } },
+  });
+  const set = new Set([userId]);
+  for (const h of households) {
+    for (const m of h.members) set.add(m.userId);
+  }
+  return [...set];
+}
+
+// True if the target user belongs (APPROVED or PENDING) to at least one group led by caller.
+async function isUserInLedGroups(leaderUserId, targetUserId, organizationId) {
+  const led = await ledGroupIds(leaderUserId, organizationId);
+  if (led.length === 0) return false;
+  const match = await prisma.groupMember.findFirst({
+    where: {
+      groupId: { in: led },
+      userId: targetUserId,
+      status: { in: ['APPROVED', 'PENDING'] },
+    },
+    select: { id: true },
+  });
+  return !!match;
+}
+
+// Internal leadership/operations committees that regular members should not browse unless already a member.
+const INTERNAL_COMMITTEE_PATTERNS = [/operation\s*team/i, /لجنة\s*التشغيل/i, /deacons/i, /الشمامسة/i];
+function isInternalCommittee(groupName) {
+  return INTERNAL_COMMITTEE_PATTERNS.some((rx) => rx.test(groupName || ''));
+}
+
 module.exports = {
   ORG_ROLES,
   GROUP_ROLES,
@@ -79,4 +138,9 @@ module.exports = {
   canManageGroup,
   assertCanManageGroup,
   ledGroupIds,
+  approvedGroupIds,
+  leaderScopedUserIds,
+  selfAndHouseholdUserIds,
+  isUserInLedGroups,
+  isInternalCommittee,
 };

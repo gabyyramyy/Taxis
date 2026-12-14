@@ -264,11 +264,15 @@ export function HouseholdsTab({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-ink">Households</h2>
+          <h2 className="text-xl font-bold text-ink">
+            {myRole === "MEMBER" ? "My Family" : "Households"}
+          </h2>
           <p className="text-xs text-ink-muted mt-0.5">
             {myRole === "MEMBER"
               ? "Your family household and relationships"
-              : "Organize church families for pastoral care and one-click event check-in"}
+              : myRole === "LEADER"
+                ? "Families connected to members of the ministries you coordinate"
+                : "Organize church families for pastoral care and one-click event check-in"}
           </p>
         </div>
 

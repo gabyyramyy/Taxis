@@ -6,7 +6,16 @@ const { Prisma } = require('@prisma/client');
 const prisma = require('../prisma/client');
 const { HttpError, validate } = require('../lib/http');
 const { z, optionalText, requiredText } = require('../lib/common');
-const { ORG_ROLES, isManager, requireOrgRole, ledGroupIds } = require('../lib/rbac');
+const {
+  ORG_ROLES,
+  isManager,
+  requireOrgRole,
+  ledGroupIds,
+  approvedGroupIds,
+  leaderScopedUserIds,
+  selfAndHouseholdUserIds,
+  isUserInLedGroups,
+} = require('../lib/rbac');
 const { generateInviteCode } = require('../lib/invites');
 const { ORG_TYPES } = require('./public');
 
@@ -18,11 +27,33 @@ const canSeeContactInfo = (req) => req.membership.role !== 'MEMBER';
 // ---------- Organization profile (FR-1.2) ----------
 
 router.get('/', async (req, res) => {
-  const [memberCount, groupCount] = await Promise.all([
-    prisma.organizationMember.count({ where: { organizationId: req.organization.id } }),
-    prisma.group.count({ where: { organizationId: req.organization.id } }),
-  ]);
-  res.json({ ...req.organization, myRole: req.membership.role, memberCount, groupCount });
+  const orgId = req.organization.id;
+  const role = req.membership.role;
+  let memberCount;
+  let groupCount;
+
+  if (isManager(role)) {
+    [memberCount, groupCount] = await Promise.all([
+      prisma.organizationMember.count({ where: { organizationId: orgId } }),
+      prisma.group.count({ where: { organizationId: orgId } }),
+    ]);
+  } else if (role === 'LEADER') {
+    const [scopedUsers, led] = await Promise.all([
+      leaderScopedUserIds(req.userId, orgId),
+      ledGroupIds(req.userId, orgId),
+    ]);
+    memberCount = scopedUsers.length;
+    groupCount = led.length;
+  } else {
+    const [familyUsers, myGroups] = await Promise.all([
+      selfAndHouseholdUserIds(req.userId, orgId),
+      approvedGroupIds(req.userId, orgId),
+    ]);
+    memberCount = familyUsers.length;
+    groupCount = myGroups.length;
+  }
+
+  res.json({ ...req.organization, myRole: role, memberCount, groupCount });
 });
 
 const updateOrgSchema = z
@@ -42,8 +73,20 @@ router.patch('/', requireOrgRole('PASTOR', 'OPERATIONS'), async (req, res) => {
 // ---------- Members & roles (FR-2.1, FR-2.3) ----------
 
 router.get('/users', async (req, res) => {
+  const orgId = req.organization.id;
+  const role = req.membership.role;
+  const where = { organizationId: orgId };
+
+  if (role === 'LEADER') {
+    const scopedIds = await leaderScopedUserIds(req.userId, orgId);
+    where.userId = { in: scopedIds };
+  } else if (role === 'MEMBER') {
+    const familyIds = await selfAndHouseholdUserIds(req.userId, orgId);
+    where.userId = { in: familyIds };
+  }
+
   const memberships = await prisma.organizationMember.findMany({
-    where: { organizationId: req.organization.id },
+    where,
     include: {
       user: {
         select: {
@@ -128,11 +171,14 @@ const enrollFaceSchema = z.object({
     .optional(),
 });
 
-// POST /members/:userId/face - member enrolls themselves or PASTOR/OPS enrolls them
+// POST /members/:userId/face - self, PASTOR/OPS, or LEADER of a ministry the member belongs to
 router.post('/members/:userId/face', async (req, res) => {
   const isSelf = req.params.userId === req.userId;
-  if (!isSelf && !isManager(req.membership.role)) {
-    throw new HttpError(403, 'Only the member, a Pastor, or Operations staff can enroll a face photo');
+  const leaderAllowed =
+    req.membership.role === 'LEADER' &&
+    (await isUserInLedGroups(req.userId, req.params.userId, req.organization.id));
+  if (!isSelf && !isManager(req.membership.role) && !leaderAllowed) {
+    throw new HttpError(403, 'You can only enroll a face photo for yourself or members of ministries you lead');
   }
   await findOrgMember(req, req.params.userId);
   const input = validate(enrollFaceSchema, req.body);
@@ -154,11 +200,14 @@ router.post('/members/:userId/face', async (req, res) => {
   });
 });
 
-// DELETE /members/:userId/face - remove stored face embedding (self or PASTOR/OPS)
+// DELETE /members/:userId/face - self, PASTOR/OPS, or LEADER of a ministry the member belongs to
 router.delete('/members/:userId/face', async (req, res) => {
   const isSelf = req.params.userId === req.userId;
-  if (!isSelf && !isManager(req.membership.role)) {
-    throw new HttpError(403, 'Only the member, a Pastor, or Operations staff can remove face data');
+  const leaderAllowed =
+    req.membership.role === 'LEADER' &&
+    (await isUserInLedGroups(req.userId, req.params.userId, req.organization.id));
+  if (!isSelf && !isManager(req.membership.role) && !leaderAllowed) {
+    throw new HttpError(403, 'You can only remove face data for yourself or members of ministries you lead');
   }
   await findOrgMember(req, req.params.userId);
   await prisma.user.update({
@@ -168,13 +217,19 @@ router.delete('/members/:userId/face', async (req, res) => {
   res.status(204).end();
 });
 
-// GET /faces - returns enrolled 128-float face embeddings for this tenant (PASTOR/OPS/LEADER only)
+// GET /faces - returns enrolled 128-float face embeddings scoped strictly to caller's authorized members
 router.get('/faces', requireOrgRole('PASTOR', 'OPERATIONS', 'LEADER'), async (req, res) => {
+  const where = {
+    organizationId: req.organization.id,
+    user: { faceEnrolledAt: { not: null } },
+  };
+  if (req.membership.role === 'LEADER') {
+    const scopedIds = await leaderScopedUserIds(req.userId, req.organization.id);
+    where.userId = { in: scopedIds };
+  }
+
   const rows = await prisma.organizationMember.findMany({
-    where: {
-      organizationId: req.organization.id,
-      user: { faceEnrolledAt: { not: null } },
-    },
+    where,
     include: {
       user: {
         select: {
@@ -208,12 +263,26 @@ router.get('/faces', requireOrgRole('PASTOR', 'OPERATIONS', 'LEADER'), async (re
 
 router.get('/users/:userId/groups', async (req, res) => {
   const { userId } = req.params;
-  if (userId !== req.userId && req.membership.role === 'MEMBER') {
+  const role = req.membership.role;
+  const orgId = req.organization.id;
+
+  if (userId !== req.userId && role === 'MEMBER') {
     throw new HttpError(403, 'You can only view your own group memberships');
   }
+
+  let groupFilter = { organizationId: orgId };
+  if (role === 'LEADER' && userId !== req.userId) {
+    const allowed = await isUserInLedGroups(req.userId, userId, orgId);
+    if (!allowed) {
+      throw new HttpError(403, 'You can only view memberships of users in ministries you lead');
+    }
+    const led = await ledGroupIds(req.userId, orgId);
+    groupFilter = { organizationId: orgId, id: { in: led } };
+  }
+
   await findOrgMember(req, userId);
   const rows = await prisma.groupMember.findMany({
-    where: { userId, group: { organizationId: req.organization.id } },
+    where: { userId, group: groupFilter },
     include: { group: { select: { id: true, name: true } } },
     orderBy: { createdAt: 'asc' },
   });
@@ -232,7 +301,7 @@ router.get('/users/:userId/groups', async (req, res) => {
 
 // ---------- Join-request queue across every group the user may approve ----------
 
-router.get('/join-requests', async (req, res) => {
+router.get('/join-requests', requireOrgRole('PASTOR', 'OPERATIONS', 'LEADER'), async (req, res) => {
   const status = req.query.status ?? 'PENDING';
   if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
     throw new HttpError(400, 'status must be PENDING, APPROVED or REJECTED');
@@ -264,48 +333,156 @@ router.get('/join-requests', async (req, res) => {
   );
 });
 
-// ---------- Dashboard summary metrics (FR-6.2) ----------
+// ---------- Dashboard summary metrics (FR-6.2, strictly role-scoped) ----------
 
 router.get('/stats', async (req, res) => {
   const orgId = req.organization.id;
+  const role = req.membership.role;
   const now = new Date();
   const since = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const [roles, groups, pendingRequests, approvedMemberships, upcomingEvents, attendanceLast30Days, households] =
-    await Promise.all([
-      prisma.organizationMember.groupBy({ by: ['role'], where: { organizationId: orgId }, _count: { _all: true } }),
-      prisma.group.count({ where: { organizationId: orgId } }),
-      prisma.groupMember.count({ where: { status: 'PENDING', group: { organizationId: orgId } } }),
-      prisma.groupMember.count({ where: { status: 'APPROVED', group: { organizationId: orgId } } }),
-      prisma.event.count({ where: { organizationId: orgId, startsAt: { gte: now } } }),
-      prisma.attendance.count({ where: { event: { organizationId: orgId }, checkedInAt: { gte: since } } }),
-      prisma.household.count({ where: { organizationId: orgId } }),
+  const emptyRoleCounts = Object.fromEntries(ORG_ROLES.map((r) => [r, 0]));
+
+  if (isManager(role)) {
+    const [roles, groups, pendingRequests, approvedMemberships, upcomingEvents, attendanceLast30Days, households] =
+      await Promise.all([
+        prisma.organizationMember.groupBy({ by: ['role'], where: { organizationId: orgId }, _count: { _all: true } }),
+        prisma.group.count({ where: { organizationId: orgId } }),
+        prisma.groupMember.count({ where: { status: 'PENDING', group: { organizationId: orgId } } }),
+        prisma.groupMember.count({ where: { status: 'APPROVED', group: { organizationId: orgId } } }),
+        prisma.event.count({ where: { organizationId: orgId, startsAt: { gte: now } } }),
+        prisma.attendance.count({ where: { event: { organizationId: orgId }, checkedInAt: { gte: since } } }),
+        prisma.household.count({ where: { organizationId: orgId } }),
+      ]);
+    const roleCounts = { ...emptyRoleCounts };
+    for (const row of roles) roleCounts[row.role] = row._count._all;
+    return res.json({
+      scope: 'ORG',
+      members: Object.values(roleCounts).reduce((a, b) => a + b, 0),
+      roleCounts,
+      groups,
+      pendingRequests,
+      approvedMemberships,
+      upcomingEvents,
+      attendanceLast30Days,
+      households,
+    });
+  }
+
+  if (role === 'LEADER') {
+    const [led, approved, scopedUserIds] = await Promise.all([
+      ledGroupIds(req.userId, orgId),
+      approvedGroupIds(req.userId, orgId),
+      leaderScopedUserIds(req.userId, orgId),
     ]);
-  const roleCounts = Object.fromEntries(ORG_ROLES.map((r) => [r, 0]));
-  for (const row of roles) roleCounts[row.role] = row._count._all;
-  res.json({
-    members: Object.values(roleCounts).reduce((a, b) => a + b, 0),
-    roleCounts,
-    groups,
-    pendingRequests,
-    approvedMemberships,
+    const [roles, pendingRequests, approvedMemberships, upcomingEvents, attendanceLast30Days, households] =
+      await Promise.all([
+        prisma.organizationMember.groupBy({
+          by: ['role'],
+          where: { organizationId: orgId, userId: { in: scopedUserIds } },
+          _count: { _all: true },
+        }),
+        led.length
+          ? prisma.groupMember.count({ where: { status: 'PENDING', groupId: { in: led } } })
+          : Promise.resolve(0),
+        led.length
+          ? prisma.groupMember.count({ where: { status: 'APPROVED', groupId: { in: led } } })
+          : Promise.resolve(0),
+        prisma.event.count({
+          where: {
+            organizationId: orgId,
+            startsAt: { gte: now },
+            OR: [{ groupId: null }, { groupId: { in: approved } }],
+          },
+        }),
+        led.length
+          ? prisma.attendance.count({
+              where: { event: { organizationId: orgId, groupId: { in: led } }, checkedInAt: { gte: since } },
+            })
+          : Promise.resolve(0),
+        prisma.household.count({
+          where: { organizationId: orgId, members: { some: { userId: { in: scopedUserIds } } } },
+        }),
+      ]);
+    const roleCounts = { ...emptyRoleCounts };
+    for (const row of roles) roleCounts[row.role] = row._count._all;
+    return res.json({
+      scope: 'LEADER',
+      members: scopedUserIds.length,
+      roleCounts,
+      groups: led.length,
+      pendingRequests,
+      approvedMemberships,
+      upcomingEvents,
+      attendanceLast30Days,
+      households,
+    });
+  }
+
+  // MEMBER: strictly personal scope (own family, own ministries, own check-ins)
+  const [approved, familyUserIds] = await Promise.all([
+    approvedGroupIds(req.userId, orgId),
+    selfAndHouseholdUserIds(req.userId, orgId),
+  ]);
+  const [myPending, upcomingEvents, myCheckins30d, myHouseholds] = await Promise.all([
+    prisma.groupMember.count({
+      where: { userId: req.userId, status: 'PENDING', group: { organizationId: orgId } },
+    }),
+    prisma.event.count({
+      where: {
+        organizationId: orgId,
+        startsAt: { gte: now },
+        OR: [{ groupId: null }, { groupId: { in: approved } }],
+      },
+    }),
+    prisma.attendance.count({
+      where: { userId: req.userId, event: { organizationId: orgId }, checkedInAt: { gte: since } },
+    }),
+    prisma.household.count({
+      where: { organizationId: orgId, members: { some: { userId: req.userId } } },
+    }),
+  ]);
+
+  return res.json({
+    scope: 'MEMBER',
+    members: familyUserIds.length,
+    roleCounts: emptyRoleCounts,
+    groups: approved.length,
+    pendingRequests: myPending,
+    approvedMemberships: approved.length,
     upcomingEvents,
-    attendanceLast30Days,
-    households,
+    attendanceLast30Days: myCheckins30d,
+    households: myHouseholds,
   });
 });
 
-// Event attendance & ministry breakdown for Overview charts
+// Event attendance & ministry breakdown for Overview charts (strictly role-scoped)
 router.get('/stats/trends', async (req, res) => {
   const orgId = req.organization.id;
+  const role = req.membership.role;
+
+  if (role === 'MEMBER') {
+    // Members never see org-wide attendance headcounts or ministry pending rosters.
+    return res.json({ attendanceByEvent: [], ministryHealth: [] });
+  }
+
+  let eventWhere = { organizationId: orgId };
+  let groupWhere = { organizationId: orgId };
+
+  if (role === 'LEADER') {
+    const led = await ledGroupIds(req.userId, orgId);
+    eventWhere = { organizationId: orgId, groupId: { in: led } };
+    groupWhere = { organizationId: orgId, id: { in: led } };
+  }
+
   const [events, groups] = await Promise.all([
     prisma.event.findMany({
-      where: { organizationId: orgId },
+      where: eventWhere,
       include: { _count: { select: { attendances: true } } },
       orderBy: { startsAt: 'asc' },
       take: 8,
     }),
     prisma.group.findMany({
-      where: { organizationId: orgId },
+      where: groupWhere,
       include: { members: { select: { status: true } } },
       orderBy: { name: 'asc' },
     }),

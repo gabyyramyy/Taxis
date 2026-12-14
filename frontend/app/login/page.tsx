@@ -120,19 +120,19 @@ export default function LoginPage() {
     <div className="min-h-screen bg-page grid grid-cols-1 lg:grid-cols-12">
       {/* Left Editorial Brand Panel */}
       <aside className="hidden lg:flex lg:col-span-5 hero-sanctuary text-ink-inverse p-12 flex-col justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-card brand-emblem flex items-center justify-center">
+        <Link href="/welcome" className="flex items-center gap-3 group">
+          <div className="w-10 h-10 rounded-full brand-emblem text-brand flex items-center justify-center">
             <Church className="w-5 h-5" />
           </div>
           <div className="leading-tight">
-            <span className="block text-lg font-extrabold tracking-tight">
-              Taxis
+            <span className="block text-lg font-semibold tracking-[0.18em] uppercase text-ink-inverse">
+              TAXIS
             </span>
-            <span className="block text-[10px] font-bold tracking-[0.14em] uppercase text-gold-soft">
-              Church Operations
+            <span className="block text-[10px] font-bold tracking-[0.14em] uppercase text-brand">
+              St. Mark Church
             </span>
           </div>
-        </div>
+        </Link>
 
         <div className="space-y-6 max-w-md">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gold/20 text-gold-soft text-[11px] font-bold tracking-wide border border-gold/30">
@@ -213,13 +213,21 @@ export default function LoginPage() {
 
           {/* Sign In Card */}
           <div className="bg-surface rounded-panel border border-line p-6 sm:p-8 shadow-card">
-            <div className="mb-6">
-              <h1 className="text-2xl font-extrabold text-ink tracking-tight">
-                Sign in to your workspace
-              </h1>
-              <p className="text-xs text-ink-muted mt-1">
-                Enter your credentials or pick a seeded demo account below.
-              </p>
+            <div className="mb-6 flex items-start justify-between gap-3">
+              <div>
+                <h1 className="font-display text-3xl font-semibold text-ink tracking-tight">
+                  Sign in to your workspace
+                </h1>
+                <p className="text-xs text-ink-muted mt-1">
+                  Enter your credentials or pick a seeded demo account below.
+                </p>
+              </div>
+              <Link
+                href="/welcome"
+                className="text-xs font-medium text-brand-ink hover:text-brand transition shrink-0 mt-1"
+              >
+                ← Church Home
+              </Link>
             </div>
 
             {error && (
@@ -280,7 +288,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 px-4 rounded-control bg-brand hover:bg-brand-hover text-ink-inverse font-semibold text-sm shadow-card transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-control gold-button text-ink-inverse font-semibold text-sm transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
               >
                 {submitting ? (
                   <>
